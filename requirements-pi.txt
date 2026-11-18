@@ -1,0 +1,16 @@
+# Install on the Raspberry Pi 5 (inside a venv):  pip install -r requirements-pi.txt
+# Also: sudo apt install espeak-ng fonts-dejavu-core
+adafruit-blinka
+gpiod>=2.2.2,<3        # Blinka needs it on the Pi 5
+rpi-lgpio              # RPi.GPIO replacement that works on the Pi 5
+Adafruit-Blinka-Raspberry-Pi-PWM>=1.0.2   # otherwise Blinka asks to install them on first run
+Adafruit-Blinka-Raspberry-Pi5-Neopixel
+adafruit-circuitpython-servokit
+adafruit-circuitpython-tca9548a
+adafruit-circuitpython-vcnl4040
+adafruit-circuitpython-ssd1306
+adafruit-circuitpython-rgb-display
+adafruit-circuitpython-seesaw
+sparkfun-qwiic-twist
+pillow
+pytest
