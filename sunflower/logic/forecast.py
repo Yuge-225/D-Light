@@ -100,5 +100,5 @@ def get_forecast(day: date | None = None, offline: bool = False) -> DayForecast:
         f.source = "cache"
         return f
     except Exception:
-        # Typical Ithaca winter day
+        # Typical New York winter day
         return DayForecast(day_s, 12, 1.5, 1.5, 60.0, 2.0, "16:40", "default")

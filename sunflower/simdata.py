@@ -18,7 +18,7 @@ PROFILES = {
 }
 
 
-# A plausible Ithaca winter week, oldest first (used by the 'w' demo command).
+# A plausible New York winter week, oldest first (used by the 'w' demo command).
 DEMO_WEEK = ["sunny", "cloudy", "winter", "winter", "short", "winter"]
 
 

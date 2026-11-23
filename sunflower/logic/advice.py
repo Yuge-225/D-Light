@@ -35,7 +35,7 @@ def morning(f: DayForecast) -> Message:
         "Good morning!",
         f"Best light: {t}\nUV only {f.max_uvi:.1f}, {f.temp_at_best:.0f}°C",
         f"Good morning! The sun is weak today, but daylight still helps your mood. "
-        f"Try to step outside around {t}, and get some light before sunset at {f.sunset_text()}.",
+        f"Try to step outside around {t}, and get some light before sunset at {f.sunset_text()}",
     )
 
 

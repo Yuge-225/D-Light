@@ -5,9 +5,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 
-# --- Location (Ithaca, NY) for the Open-Meteo forecast -----------------------
-LATITUDE = 42.44
-LONGITUDE = -76.50
+# --- Location (New York City) for the Open-Meteo forecast ---------------------
+LATITUDE = 40.71
+LONGITUDE = -74.01
 
 # --- Badge sync server --------------------------------------------------------
 SYNC_HOST = "0.0.0.0"
@@ -29,7 +29,7 @@ SERVO_UPDATE_HZ = 50     # interpolation rate during a move
 # --- Proximity tracking (3x VCNL4040 behind a TCA9548A / Qwiic mux) -----------
 # SparkFun Qwiic Mux default 0x70 (servo code turns off the PCA9685's 0x70 all-call).
 MUX_ADDRESS = 0x70
-PROX_MUX_CHANNELS = (7, 0, 1)  # left, center, right (found with tools/prox_test.py)
+PROX_MUX_CHANNELS = (3, 6, 7)  # left, center, right (rewired 2026-11-21, checked with an I2C scan)
 PROX_SENSOR_ANGLES = (-PAN_LIMIT_DEG, 0, PAN_LIMIT_DEG)  # where each sensor points
 PROX_PRESENT_THRESHOLD = 15    # counts above baseline (with make_sensitive: 200 mA, 8T); tested 2026-11-18
 PROX_LOST_AFTER_S = 4.0        # return to center after no one is seen this long
@@ -42,15 +42,18 @@ OLED_WIDTH = 128
 OLED_HEIGHT = 32
 OLED_ADDRESS = 0x3C
 # On a mux channel, not Main: its pull-up resistors on the main bus made the VCNL4040 reads fail.
-OLED_MUX_CHANNEL = 3   # None = on the main bus
+OLED_MUX_CHANNEL = 2   # None = on the main bus
 
 # --- Knob (scrubs through the week) -------------------------------------------
 KNOB_TYPE = "seesaw"   # "seesaw" (Adafruit I2C encoder, 0x36) or "twist" (SparkFun Qwiic Twist)
 KNOB_ADDRESS = 0x36
-KNOB_MUX_CHANNEL = 2   # knob is plugged into mux channel 2; None = on the main bus
+KNOB_MUX_CHANNEL = 5   # knob is plugged into mux channel 5; None = on the main bus
 
 # --- Voice --------------------------------------------------------------------
-TTS_COMMAND = ["espeak-ng", "-s", "150", "-v", "en-us+f3"]
+TTS_ENGINE = "piper"   # "piper" (natural) or "espeak" (robotic fallback)
+PIPER_MODEL = Path.home() / "piper-voices" / "en_US-hfc_female-medium.onnx"
+TTS_COMMAND = ["espeak-ng", "-s", "150", "-v", "en-us+f3"]   # fallback
+SPEAKER_VOLUME = 0.5   # 0..1, set on start
 
 # --- Daily routine (24 h clock, local time) -----------------------------------
 MORNING_START_H = 6

@@ -308,15 +308,13 @@ def main(argv=None):
     ap.add_argument("--no-server", action="store_true", help="don't start the badge sync server")
     ap.add_argument("--no-tft", action="store_true", help="PiTFT not attached: print screen text instead")
     ap.add_argument("--data", help="data folder (default: data/); use a separate one for demos")
-    ap.add_argument("--demo-week", action="store_true", help="start with a demo week of badge data")
+    ap.add_argument("--demo-week", action="store_true", help="fill the 6 days before today with demo badge data")
     args = ap.parse_args(argv)
 
     store = Store(args.data) if args.data else None
     flower = Sunflower(sim=args.sim, offline=args.offline, store=store, no_tft=args.no_tft)
     if args.demo_week:
-        flower.fake_week()
-        flower.store.clear_day(flower.today())
-        flower.store.add_samples(simdata.make_day("winter"))
+        flower.fake_week()        # the 6 days before today; today comes from the badge (or 'h')
     if not args.no_server:
         try:
             sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)))

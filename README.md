@@ -20,11 +20,11 @@ Type commands while it runs: `m` morning, `h winter|short|cloudy|sunny|beach`
 | Part | Connection | Code |
 |------|------------|------|
 | 2 servos, pan-tilt (MG90S) | Servo pHAT ch 0 = pan, ch 1 = tilt; servo power from the pHAT USB-C | `sunflower/hw/servos.py`, `sunflower/motions.py` |
-| 3× VCNL4040 (left/center/right) | Qwiic mux 0x70, channels 7/0/1 | `sunflower/hw/proximity.py`, `sunflower/tracker.py` |
-| Rotary encoder (week review) | mux channel 2, 0x36 (Adafruit seesaw 4991) | `sunflower/hw/knob.py` |
-| OLED 128×32 face + week bars | mux channel 3, 0x3C | `sunflower/hw/face.py` |
+| 3× VCNL4040 (left/center/right) | Qwiic mux 0x70, channels 3/6/7 | `sunflower/hw/proximity.py`, `sunflower/tracker.py` |
+| Rotary encoder (week review) | mux channel 5, 0x36 (Adafruit seesaw 4991) | `sunflower/hw/knob.py` |
+| OLED 128×32 face + week bars | mux channel 2, 0x3C | `sunflower/hw/face.py` |
 | Mini PiTFT 240×135 + buttons A/B | SPI, GPIO 23/24 (not attached yet: header is used by the pHAT) | `sunflower/hw/screen.py` |
-| USB speaker (UACDemoV1.0) | any USB port; `espeak-ng` installed, volume 80% | `sunflower/hw/voice.py` |
+| USB speaker (UACDemoV1.0) | any USB port; Piper voice `en_US-hfc_female-medium`, volume 50% (`espeak-ng` as fallback) | `sunflower/hw/voice.py` |
 
 Wiring rules we learned the hard way:
 
@@ -34,11 +34,23 @@ Wiring rules we learned the hard way:
   mux channel. The OLED on Main added pull-up resistors that made the VCNL4040 reads fail.
 * Each board's channel/address lives in `sunflower/config.py`; `tools/prox_test.py` finds the sensors.
 
+Voice model (once, about 60 MB, from the official Piper voice library):
+
+```bash
+mkdir -p ~/piper-voices && cd ~/piper-voices && B=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/hfc_female/medium && curl -fLO $B/en_US-hfc_female-medium.onnx && curl -fLO $B/en_US-hfc_female-medium.onnx.json
+```
+
 Run on the Pi without the PiTFT, with a demo week:
 
 ```bash
 .venv/bin/python -m sunflower.app --no-tft --no-server --data ~/dlight_demo --demo-week
 ```
+
+Whole-flower check without a laptop: `.venv/bin/python -u tools/self_test.py`
+(the flower talks you through speaker, OLED, each sensor, tracking, knob and
+lift, then reads out PASS/FAIL).
+
+Project overview, test log and next steps: [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 First time on the Pi: run `python3 tools/calibrate_servos.py` and put the angles
 into `sunflower/config.py` (`PAN_CENTER_DEG`, `TILT_DOWN_DEG`, `TILT_UP_DEG`).
@@ -52,7 +64,7 @@ minute) into:
 * **bright minutes** (lux ≥ 1000), target 30 min: for mood and the body clock
 * **UV dose → vitamin D estimate** (rough; face + hands, skin type II–III), target 600 IU
 * **score** = 0.7·light + 0.3·vitamin D. Light counts more because winter UV in
-  Ithaca is usually too weak to make vitamin D at all.
+  New York is usually too weak to make vitamin D at all.
 
 Head height follows the score: ≥ 0.7 happy (lift), ≥ 0.35 okay, below that droop.
 A UV dose ≥ 2 SED triggers the sunscreen reminder. Five low-sun days in a

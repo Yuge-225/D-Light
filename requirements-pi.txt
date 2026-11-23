@@ -13,4 +13,5 @@ adafruit-circuitpython-rgb-display
 adafruit-circuitpython-seesaw
 sparkfun-qwiic-twist
 pillow
+piper-tts              # natural voice; model: see README
 pytest
