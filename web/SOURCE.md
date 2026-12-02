@@ -20,3 +20,5 @@ Fix bugs upstream first, then copy again.
 - `flower_plus.py` + `talk.py`: before listening the flower stops talking, stays quiet for
   the 5 s (a debt line from a dock is skipped) and plays a short chime (`DLIGHT_BEEP=0`
   turns it off). Found when the flower's own voice was recorded instead of the person.
+- `sunflower_data.py`: skips a broken line (a power cut left zero bytes at the end of a
+  day file, and the page would have failed on it).

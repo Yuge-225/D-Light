@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -27,10 +28,14 @@ class Store:
         if not path.exists():
             return []
         out = []
-        for line in path.read_text().splitlines():
-            if line.strip():
-                d = json.loads(line)
-                out.append(Sample(d["t"], d["lux"], d["uvi"]))
+        for line in path.read_text(errors="replace").splitlines():
+            if line.strip(" \x00�"):
+                try:
+                    d = json.loads(line)
+                    out.append(Sample(d["t"], d["lux"], d["uvi"]))
+                except (ValueError, KeyError, TypeError):
+                    # a power cut mid-write leaves a half line or zero bytes: skip it
+                    print(f"  [store] skipped a broken line in {path.name}")
         return out
 
     def add_samples(self, samples: list[Sample]) -> dict[str, int]:
@@ -48,9 +53,15 @@ class Store:
                     if int(s.t) not in seen:
                         seen.add(int(s.t))
                         fresh.append(s)
-                with self._samples_path(day).open("a") as f:
+                path = self._samples_path(day)
+                broken_tail = path.exists() and path.stat().st_size and not path.read_bytes().endswith(b"\n")
+                with path.open("a") as f:
+                    if broken_tail:            # don't glue new records onto a half-written line
+                        f.write("\n")
                     for s in fresh:
                         f.write(json.dumps({"t": s.t, "lux": s.lux, "uvi": s.uvi}) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())       # on disk now: a power cut can't eat it
                 added[day] = len(fresh)
         return added
 
@@ -78,15 +89,27 @@ class Store:
     # ---- daily history -------------------------------------------------------
     def _load_history(self) -> dict:
         if self.history_path.exists():
-            return json.loads(self.history_path.read_text())
+            try:
+                return json.loads(self.history_path.read_text(errors="replace"))
+            except ValueError:            # emptied by a power cut before writes were atomic
+                print(f"  [store] {self.history_path.name} is broken; starting it again")
         return {}
+
+    def _save_history(self, hist: dict) -> None:
+        """Write a new file and swap it in, so a power cut leaves the old or the new one."""
+        tmp = self.history_path.with_suffix(".tmp")
+        with tmp.open("w") as f:
+            f.write(json.dumps(hist, indent=1, sort_keys=True))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.history_path)
 
     def update_day(self, day: str, **fields) -> dict:
         with self._lock:
             hist = self._load_history()
             rec = hist.setdefault(day, {})
             rec.update(fields)
-            self.history_path.write_text(json.dumps(hist, indent=1, sort_keys=True))
+            self._save_history(hist)
             return rec
 
     def clear_fields(self, day: str, *fields) -> dict:
@@ -96,7 +119,7 @@ class Store:
             rec = hist.setdefault(day, {})
             for f in fields:
                 rec.pop(f, None)
-            self.history_path.write_text(json.dumps(hist, indent=1, sort_keys=True))
+            self._save_history(hist)
             return rec
 
     def get_day(self, day: str) -> dict:

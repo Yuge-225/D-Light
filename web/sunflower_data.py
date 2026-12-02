@@ -54,12 +54,15 @@ def default_data_dir():
 
 def _load(path):
     out = []
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
-            line = line.strip()
+            line = line.strip(" \t\r\n\x00�")
             if line:
-                d = json.loads(line)
-                out.append((float(d["t"]), float(d["lux"]), float(d.get("uvi", 0.0))))
+                try:   # a power cut mid-write leaves a half line or zero bytes: skip it
+                    d = json.loads(line)
+                    out.append((float(d["t"]), float(d["lux"]), float(d.get("uvi", 0.0))))
+                except (ValueError, KeyError, TypeError):
+                    pass
     out.sort()
     return out
 
