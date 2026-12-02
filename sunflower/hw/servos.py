@@ -38,6 +38,11 @@ class _RealDriver:
             self.kit.servo[ch].set_pulse_width_range(*C.SERVO_PULSE_RANGE)
             self.kit.servo[ch].actuation_range = 180
 
+    def setup(self, channel: int):
+        """Another servo on the same board (the leaves)."""
+        self.kit.servo[channel].set_pulse_width_range(*C.SERVO_PULSE_RANGE)
+        self.kit.servo[channel].actuation_range = 180
+
     def write(self, channel: int, angle: float):
         self.kit.servo[channel].angle = max(0.0, min(180.0, angle))
 
@@ -48,6 +53,9 @@ class _RealDriver:
 class _SimDriver:
     def __init__(self):
         self.angles = {}
+
+    def setup(self, channel):
+        pass
 
     def write(self, channel, angle):
         self.angles[channel] = angle

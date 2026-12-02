@@ -26,6 +26,15 @@ TILT_DOWN_DEG = 40       # servo angle for a fully drooped head
 TILT_UP_DEG = 140        # servo angle for a fully lifted head
 SERVO_UPDATE_HZ = 50     # interpolation rate during a move
 
+# --- Leaves: two arm servos on the same pHAT (left = ch 2, right = ch 3) ---------
+# Raw servo angles for down (sad) / rest / up (happy), one set per leaf: the two are
+# mounted as mirror images. Find them with tools/calibrate_leaves.py.
+LEAF_LEFT_CHANNEL = 2
+LEAF_RIGHT_CHANNEL = 3
+LEAF_LEFT_DEG = (64, 94, 128)    # down, rest, up (calibrated 2026-12-02)
+LEAF_RIGHT_DEG = (78, 58, 22)    # down, rest, up (mirrored; calibrated 2026-12-02)
+LEAF_RELEASE = True              # stop pulses when the leaves are still (no buzzing)
+
 # --- Proximity tracking (3x VCNL4040 behind a TCA9548A / Qwiic mux) -----------
 # SparkFun Qwiic Mux default 0x70 (servo code turns off the PCA9685's 0x70 all-call).
 MUX_ADDRESS = 0x70

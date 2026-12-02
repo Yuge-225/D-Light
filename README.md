@@ -31,10 +31,16 @@ cd ~/IDD_Final_Project && git pull && systemctl --user restart sunflower dlight-
 2. Take the badge off the dock: the flower wakes up and says the sunshine hours, UV, best
    time, an activity Gemini suggests and the goal.
 3. Press **D1** on the badge: the screen shows the light live (try a flashlight).
-4. Dock it: the badge sends its data, the flower drinks and eats, the page animates.
+4. Dock it: the badge sends its data, the flower drinks and eats, the page animates. The
+   leaves show the goal: met = they flap up and down and stay up; missed = they droop.
 5. The flower says one summary (Gemini): minutes against the goal, a suggestion, and when
    short, foods with vitamin D and "ask a doctor". While the badge is docked, the page's
    **Live light** chart shows its sensor with the peak.
+
+Leaves alone (for testing): `curl -X POST localhost:8766/demo -d '{"cmd":"leaves_happy"}'`
+(also `leaves_sad`, `leaves_rest`, `leaves_wake`, `leaves_wave`). Check one servo channel:
+`tools/servo_channel_test.py --channel 2`; find the leaf angles: `tools/calibrate_leaves.py`
+(both with the flower stopped). Four servos share the pHAT's USB-C: give it 5 V / 3 A or more.
 
 New badge firmware: copy `badge/firmware/dlight_pet.py`, then `code.py`, to the
 `CIRCUITPY` drive. If the Pi mounts it read-only ("Write Protect is on"), stop
@@ -64,6 +70,7 @@ and restart the service.
 | Part | Connection | Code |
 |------|------------|------|
 | 2 servos, pan-tilt (MG90S) | Servo pHAT ch 0 = pan, ch 1 = tilt; servo power from the pHAT USB-C | `sunflower/hw/servos.py`, `sunflower/motions.py` |
+| 2 servos, arm leaves | Servo pHAT ch 2 = left leaf, ch 3 = right leaf (mirrored); angles from `tools/calibrate_leaves.py` in `config.py` | `sunflower/hw/leaves.py` |
 | 3× VCNL4040 (left/center/right) | Qwiic mux 0x70, channels 3/6/7 | `sunflower/hw/proximity.py`, `sunflower/tracker.py` |
 | Rotary encoder (week review) | mux channel 5, 0x36 (Adafruit seesaw 4991) | `sunflower/hw/knob.py` |
 | OLED 128×32 face + week bars | mux channel 1, 0x3C | `sunflower/hw/face.py` |

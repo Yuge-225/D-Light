@@ -114,6 +114,7 @@ def make_plus_class(Demo, web_url):
     from sunflower import config as C
     from sunflower import motions
     from sunflower.hw.servos import ease_in_out, ease_out, ease_out_back
+    from sunflower.hw import leaves as leaf_moods
     from sunflower.logic import advice
 
     class PlusSunflower(Demo):
@@ -128,6 +129,9 @@ def make_plus_class(Demo, web_url):
             self._later = queue.Queue()            # work a background thread hands to the main loop
             self._replaying = False
             self._summary_busy = False
+            # the two arm leaves (pHAT channels 2 and 3): up when the goal is met, down when not
+            self.leaves = leaf_moods.Leaves(self.head)
+            self.leaves.settle(leaf_moods.REST, duration=0.4)
             threading.Thread(target=self._web_loop, daemon=True).start()
             self._wrap_tracker()
             self._wrap_knob()
@@ -238,6 +242,7 @@ def make_plus_class(Demo, web_url):
             self.head.move(pan=side, lift=SULK_LIFT + 0.15, duration=0.9, ease=ease_in_out)
             self.head.move(lift=SULK_LIFT, duration=0.8, ease=ease_out)
             self.rest_lift = SULK_LIFT
+            self.leaves.settle(0.15, duration=1.0)          # arms hanging, crossed in a huff
             self.say_line("Hmph.", "Three dark days", SULK_LINE)
             self.sulk_shown = True
 
@@ -256,8 +261,9 @@ def make_plus_class(Demo, web_url):
             self.head.move(pan=0, lift=0.12, duration=0.7, ease=ease_in_out)
             time.sleep(0.3)
             self.face.show("surprised")
-            self.head.move(lift=0.95, duration=1.1, ease=ease_out_back)
+            self.leaves.move(0.9, 0.9, duration=1.1, ease=ease_out_back, lift=0.95)   # stretch, arms up
             self.face.show("happy")
+            self.leaves.settle(leaf_moods.REST, duration=0.5)
             self.head.move(pan=-28, duration=0.7, ease=ease_in_out)
             self.head.move(pan=28, duration=1.0, ease=ease_in_out)
             self.head.move(pan=0, lift=0.75, duration=0.7, ease=ease_out)
@@ -270,11 +276,12 @@ def make_plus_class(Demo, web_url):
             self.sulk_shown = False
             self.conversation = talk.Conversation()
             self.voice.stop()
-            self.head.move(lift=0.1, duration=0.9, ease=ease_in_out)       # a short night...
+            self.leaves.move(0.1, 0.1, duration=0.9, ease=ease_in_out, lift=0.1)   # a short night...
             self.face.show("sleepy")
             time.sleep(0.8)
             self.head.move(lift=0.6, duration=1.2, ease=ease_out)          # ...and a new morning
             self.face.show("happy")
+            self.leaves.wake()
             self.rest_lift = self.head.lift
             self.say_line("A new day!", "take the badge\nto start",
                           "A brand new day! Take my badge off the dock when you're ready to go out.")
@@ -303,6 +310,7 @@ def make_plus_class(Demo, web_url):
 
             def speak():
                 self.say_line(plan["title"], plan["body"], plan["speech"])
+                self.leaves.wave("right")
                 motions.nod(self.head, times=1, depth=0.08)
                 self.rest_lift = self.head.lift
 
@@ -335,6 +343,17 @@ def make_plus_class(Demo, web_url):
                 self.face.show("eat_shut")
                 self.head.move(lift=0.6, duration=0.22, ease=ease_out)
 
+        def leaf_mood(self, got, goal):
+            """The leaves tell the goal: met = flap up and down, then stay up;
+            missed = sink down and stay there."""
+            if got >= goal:
+                print(f"  [leaves] goal met ({got}/{goal}): happy flap")
+                self.face.show("happy")
+                self.leaves.happy()
+            else:
+                print(f"  [leaves] goal missed ({got}/{goal}): drooping")
+                self.leaves.sad()
+
         def replay_today(self):
             self._replaying = True                 # their replay ends with do_home(): no second meal
             try:
@@ -361,6 +380,7 @@ def make_plus_class(Demo, web_url):
                 motions.worried(self.head, self.face)
             else:
                 motions.by_state(s.state)(self.head, self.face, s.score)
+            self.leaf_mood(got, goal)
             self.rest_lift = self.head.lift
             self.show_text(f"{got} / {goal} min", "thinking about\nyour day...")
             if self._summary_busy:
@@ -392,6 +412,7 @@ def make_plus_class(Demo, web_url):
                 def speak():
                     self.say_line(msg["title"], msg["body"], msg["speech"])
                     if got >= goal:
+                        self.leaves.happy(times=1)
                         motions.nod(self.head, times=2, depth=0.1)
                     self.rest_lift = self.head.lift
 
@@ -489,6 +510,13 @@ def make_plus_class(Demo, web_url):
                 time.sleep(0.2)
             time.sleep(0.4)
 
+        def shutdown(self):
+            try:
+                self.leaves.release()
+            except Exception:
+                pass
+            super().shutdown()
+
         def say_line(self, title, body, speech):
             from sunflower.logic import advice
             self.say(advice.Message(title, body, speech))
@@ -505,6 +533,8 @@ def make_plus_class(Demo, web_url):
                         fn()
                     except Exception as e:     # one bad step must not stop the flower
                         print(f"  [plus] {e}")
+            elif len(parts) == 2 and parts[0] == "leaves" and parts[1] in leaf_moods.MOODS:
+                leaf_moods.act(self.leaves, parts[1])
             elif parts == ["newday"]:
                 self.do_act("reset")
             elif parts == ["start"]:
@@ -548,6 +578,8 @@ def main(argv=None):
     demo = load_flower_demo(path)
     demo.DEMO_CMDS["talk"] = "talk"        # his endpoint checks this table, so POST {"cmd":"talk"} works too
     demo.DEMO_CMDS["start"] = "start"      # the morning, as if the badge had just left the dock
+    for mood in ("happy", "sad", "rest", "wake", "wave"):   # the arm leaves alone, for testing
+        demo.DEMO_CMDS["leaves_" + mood] = "leaves " + mood
     print(f"[plus] using {path}; web flower at {args.web}")
 
     make_demo_class = demo.make_demo_class
