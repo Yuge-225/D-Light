@@ -15,6 +15,18 @@ Type commands while it runs: `m` morning (+ promise), `promise 40`, `t` replay t
 (pretend the badge synced that kind of day), `n` night advice, `[` / `]` scrub back / forward through the week (the knob), `r` hear about that day,
 `p` toggle a simulated person (tracking), `w` fill a demo week, `s` status, `q` quit.
 
+### Update the Pi
+
+`~/IDD_Final_Project` on the Pi is a git checkout of this repository (branch
+`day-flow-web-badge`). Push from your computer first, then on the Pi:
+
+```bash
+cd ~/IDD_Final_Project && git pull && systemctl --user restart sunflower dlight-web badge-dock
+```
+
+Change code here and push, not on the Pi, so the two never drift apart. Data, logs and the
+Gemini key live in `~/dlight_badge/`, outside the checkout, so a pull never touches them.
+
 ### Start at every boot (Pi)
 
 `bash deploy/install_service.sh` (once, on the Pi) installs three user services:
