@@ -126,9 +126,24 @@ def make_plus_class(Demo, web_url):
             self.sulk_shown = False
             self._web_lock = threading.Lock()
             self.conversation = talk.Conversation()
+            self.listening = False
             threading.Thread(target=self._web_loop, daemon=True).start()
             self._wrap_tracker()
             self._wrap_knob()
+            self._wrap_voice()
+
+        def _wrap_voice(self):
+            """While the microphone records, the flower keeps quiet: its own voice (a debt
+            line from a dock, say) would drown out the person."""
+            real_say = self.voice.say
+
+            def say(text):
+                if self.listening:
+                    print(f"  [talk] (quiet while listening, skipped: {text})")
+                    return
+                real_say(text)
+
+            self.voice.say = say
 
         # ---- web page link ------------------------------------------------------------
         def fetch_web(self):
@@ -259,12 +274,19 @@ def make_plus_class(Demo, web_url):
                 self.say_line("Can't hear yet", "no API key", "I can't hear you yet. My listening key is missing.")
                 return
             self.mode, self.review_offset = "idle", 0
+            if hasattr(self.voice, "stop"):
+                self.voice.stop()                  # stop talking before listening
+            self.listening = True
             print(f"  [talk] listening for {talk.RECORD_S:.0f} s")
             self.face.show("surprised")
             self.head.move(pan=0, lift=0.75, duration=0.4, ease=ease_out)      # perk up: listening
             self.screen.show("Listening...", "Talk to me!")
             try:
-                wav = talk.record()
+                try:
+                    talk.beep()                    # "go ahead": the head has stopped moving
+                    wav = talk.record()
+                finally:
+                    self.listening = False
                 self.face.show("neutral")
                 self.screen.show("Thinking...", "")
                 if talk.provider() == "gemini":          # one call: hears and answers

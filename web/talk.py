@@ -101,6 +101,40 @@ def find_mic():
     return f"plughw:{num},{dev}"
 
 
+def _beep_wav():
+    """A short rising two-note chime (made once, kept in /tmp)."""
+    import math
+    import struct
+    import wave
+    path = os.path.join(tempfile.gettempdir(), "dlight_beep.wav")
+    if not os.path.exists(path):
+        rate, frames = 22050, bytearray()
+        for freq, secs in ((880, 0.09), (1320, 0.13)):
+            n = int(rate * secs)
+            for i in range(n):
+                fade = min(1.0, i / 200, (n - i) / 400)          # no clicks
+                frames += struct.pack("<h", int(9000 * fade * math.sin(2 * math.pi * freq * i / rate)))
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(bytes(frames))
+    return path
+
+
+def beep():
+    """Play the chime and wait for it (so it is not recorded). Off with DLIGHT_BEEP=0."""
+    if os.environ.get("DLIGHT_BEEP", "1") == "0":
+        return
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    try:
+        subprocess.run(["pw-play", _beep_wav()], env=env, timeout=3,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def record(seconds=RECORD_S):
     """Record `seconds` of 16 kHz mono speech. Returns the wav path, or raises RuntimeError."""
     path = os.path.join(tempfile.gettempdir(), f"dlight_heard_{os.getpid()}.wav")

@@ -92,6 +92,12 @@ class Voice:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def stop(self):
+        """Stop what is playing and drop a line still being synthesized."""
+        with self._lock:
+            self._gen += 1
+            self._stop_playing()
+
     def _play(self, cmd: list[str]):
         self.proc = subprocess.Popen(cmd, env=_audio_env(),
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -17,3 +17,6 @@ Fix bugs upstream first, then copy again.
   One call sends the recording and gets back what was heard and the answer. Chosen
   automatically when `~/dlight_badge/gemini_key.txt` exists (or `DLIGHT_AI=gemini|groq`);
   model `DLIGHT_GEMINI_MODEL`, default `gemini-3.5-flash-lite` (2.5-flash is closed to new keys), then `DLIGHT_GEMINI_FALLBACK` (`gemini-flash-lite-latest`) on 404/429/5xx. Key: `deploy/set_gemini_key.sh`.
+- `flower_plus.py` + `talk.py`: before listening the flower stops talking, stays quiet for
+  the 5 s (a debt line from a dock is skipped) and plays a short chime (`DLIGHT_BEEP=0`
+  turns it off). Found when the flower's own voice was recorded instead of the person.
