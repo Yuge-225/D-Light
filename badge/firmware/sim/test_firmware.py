@@ -304,7 +304,7 @@ class DemoDay(FirmwareCase):
         self.assertEqual(replies[:5], ["OK demo=-", "OK demo=sunny", "OK demo=sunny", "OK demo=dark", "OK demo=-"])
         self.assertTrue(replies[5].startswith("ERR use DEMO"))
         self.assertTrue(replies[6].startswith("ERR use DEMO"))
-        self.assertIsNone(b.screen)
+        self.assertEqual(b.screen[2], "(pet)")  # on the cable the sunflower stays on (was: dark)
         self.check_clean(b)
 
     def test_goal_from_the_sunflower_shows_today_against_the_promise(self):
@@ -324,6 +324,42 @@ class DemoDay(FirmwareCase):
         lit = [s for t, s in b.screens if s and t > b.t0 + 250]
         self.assertEqual(lit[0], ["D-Light", "2/30 min", "(pet)", "need sun"])
         self.assertEqual(struct.unpack_from("<BHI", b.sleep_memory, 64)[:2], (0x6F, 0))
+        self.check_clean(b)
+
+    def test_on_the_cable_the_sunflower_stays_on_and_goes_dark_off_it(self):
+        from fake_badge import _Bitmap
+        b = new_badge()
+        connect(b, b.t0 + 5)
+        disconnect(b, b.t0 + 120)
+        _Bitmap.total_writes = 0
+        b.run(seconds=200)
+        lit = [(t - b.t0, s) for t, s in b.screens if s]
+        self.assertTrue(lit and lit[0][1][2] == "(pet)" and lit[0][0] < 70)
+        dark = [t - b.t0 for t, s in b.screens if s is None and t > b.t0 + 100]
+        self.assertTrue(dark and dark[0] < 125)            # dark again once off the cable
+        self.assertGreater(_Bitmap.total_writes, 150)      # it kept moving while docked
+        self.check_clean(b)
+
+    def test_simdump_sends_a_generated_day_the_bridge_can_read(self):
+        b = new_badge()
+        connect(b, b.t0 + 5)
+        type_at(b, b.t0 + 70, "SIMDUMP SUNNY 900")        # 15:00: 07:00..14:59 = 480 records
+        type_at(b, b.t0 + 80, "SIMDUMP MOON 900")
+        type_at(b, b.t0 + 81, "SYNCED 480 70")
+        b.run(seconds=95)
+        lines = b.lines()
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("BEGIN ") and "sim=sunny" in ln)
+        end = next(i for i, ln in enumerate(lines) if i > start and ln.startswith("END "))
+        header, records = badge_dock.parse_dump(lines[start:end + 1])
+        self.assertEqual(len(records), 480)
+        self.assertEqual(int(header["next_seq"]), 480)     # last record is "now"
+        bright = sum(1 for r in records if r["lux"] >= 1000)
+        self.assertTrue(60 <= bright <= 90, bright)
+        self.assertTrue(any(ln.startswith("OK simdump sunny count=480") for ln in lines))
+        self.assertTrue(any(ln.startswith("ERR use SIMDUMP") for ln in lines))
+        self.assertTrue(any(ln.startswith("OK synced records=480") for ln in lines))
+        self.assertIn(["Sent!", "70 min sun", "(pet)", "to the flower"], [s for t, s in b.screens])
+        self.assertFalse([ln for ln in lines if ln.startswith("stored #") and "sim" in ln])
         self.check_clean(b)
 
     def test_long_press_while_docked_is_announced(self):

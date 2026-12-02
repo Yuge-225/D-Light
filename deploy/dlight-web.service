@@ -1,0 +1,17 @@
+# D-Light web flower (the teammates' tamagotchi page, web/): http://<pi-address>:8000
+# Reads the flower's data folder only; demo buttons go to flower_demo.py on :8766.
+# Logs: journalctl --user-unit dlight-web -f
+[Unit]
+Description=D-Light web flower
+After=sunflower.service
+
+[Service]
+WorkingDirectory=%h/IDD_Final_Project/web
+ExecStart=%h/IDD_Final_Project/.venv/bin/python -u app.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8000
+Environment=SUNFLOWER_REPO=%h/IDD_Final_Project DLIGHT_SUNFLOWER_DATA=%h/dlight_badge/demo_data
+
+[Install]
+WantedBy=default.target

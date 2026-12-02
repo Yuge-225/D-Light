@@ -54,6 +54,24 @@ class Store:
                 added[day] = len(fresh)
         return added
 
+    def backup_day(self, day: str) -> Path | None:
+        """Keep the day's samples aside (once) before a generated demo day replaces them."""
+        src = self._samples_path(day)
+        dst = src.with_name(f"{day}.before-demo.jsonl")
+        if src.exists() and not dst.exists():
+            dst.write_bytes(src.read_bytes())
+            return dst
+        return None
+
+    def restore_day(self, day: str) -> bool:
+        """Put back the samples kept by backup_day (the real day after a demo)."""
+        src = self._samples_path(day).with_name(f"{day}.before-demo.jsonl")
+        if not src.exists():
+            return False
+        self._samples_path(day).write_bytes(src.read_bytes())
+        src.unlink()
+        return True
+
     def clear_day(self, day: str) -> None:
         self._samples_path(day).unlink(missing_ok=True)
 
@@ -68,6 +86,16 @@ class Store:
             hist = self._load_history()
             rec = hist.setdefault(day, {})
             rec.update(fields)
+            self.history_path.write_text(json.dumps(hist, indent=1, sort_keys=True))
+            return rec
+
+    def clear_fields(self, day: str, *fields) -> dict:
+        """Remove fields from a day's record (e.g. a promise, to start the day's demo again)."""
+        with self._lock:
+            hist = self._load_history()
+            rec = hist.setdefault(day, {})
+            for f in fields:
+                rec.pop(f, None)
             self.history_path.write_text(json.dumps(hist, indent=1, sort_keys=True))
             return rec
 

@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-Light · Your Sunflower</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #fbf6e9;
+    --card: #fffdf7;
+    --ink: #2d2416;
+    --muted: #7a6c55;
+    --line: #eadfc6;
+    --sun: #f5b82e;
+    --sun-deep: #e0901b;
+    --leaf: #4f9a3c;
+    --bad: #c2563b;
+    --night: #232a4a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 22px 28px 6px; flex-wrap: wrap; }
+  header h1 { margin: 0; font: 700 22px var(--mono); letter-spacing: .5px; }
+  header .sub { color: var(--muted); font-size: 14px; }
+  header .pill { margin-left: auto; font: 12px var(--mono); padding: 3px 10px; border-radius: 99px; background: #f1e7cf; color: var(--muted); }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 28px; padding: 14px 28px 40px; max-width: 1180px; margin: 0 auto; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 10px 14px 30px; } header { padding: 16px 16px 4px; } }
+
+  /* ---------- the device ---------- */
+  .device-wrap { position: sticky; top: 16px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  @media (max-width: 860px) { .device-wrap { position: static; } }
+  .device {
+    width: 340px; height: 468px; position: relative;
+    border-radius: 50% 50% 46% 46% / 56% 56% 44% 44%;
+    background:
+      radial-gradient(circle at 30% 22%, rgba(255,255,255,.55), transparent 32%),
+      radial-gradient(circle at 70% 85%, rgba(160,80,0,.18), transparent 45%),
+      linear-gradient(160deg, #ffd65c, #f5b82e 55%, #e8961f);
+    box-shadow: inset -10px -14px 0 rgba(150,70,0,.18), inset 8px 10px 0 rgba(255,255,255,.35), 0 18px 30px -12px rgba(120,70,0,.45);
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .device .brand { margin-top: 34px; font: 700 13px var(--mono); letter-spacing: 3px; color: #7a4a06; opacity: .8; }
+  .lcd-frame {
+    margin-top: 10px; padding: 12px; border-radius: 22px;
+    background: #6f4a12; box-shadow: inset 0 3px 0 rgba(0,0,0,.25), 0 2px 0 rgba(255,255,255,.4);
+  }
+  .lcd { position: relative; width: 224px; height: 252px; border-radius: 10px; overflow: hidden; background: #eef0c8; }
+  canvas#pixel { width: 224px; height: 224px; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .speech {
+    height: 28px; padding: 0 8px; font: 11px/28px var(--mono); color: #3c3a1c; background: rgba(0,0,0,.06);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .lcd.night .speech { color: #dfe3ff; background: rgba(255,255,255,.08); }
+  .overlay {
+    position: absolute; inset: 0 0 28px 0; display: none; padding: 14px 14px;
+    background: rgba(238,240,200,.94); font: 12px/1.7 var(--mono); color: #2f2d14;
+  }
+  .overlay.show { display: block; }
+  .overlay b { font-weight: 700; }
+  .overlay .row { display: flex; justify-content: space-between; }
+  .overlay .bar { height: 7px; background: rgba(0,0,0,.12); margin: 2px 0 8px; }
+  .overlay .bar i { display: block; height: 100%; background: #3c3a1c; }
+  .lcd .tag { position: absolute; top: 6px; left: 8px; font: 10px var(--mono); color: rgba(0,0,0,.45); }
+  .lcd.night .tag { color: rgba(255,255,255,.5); }
+  .buttons { position: absolute; bottom: 30px; display: flex; gap: 26px; }
+  .buttons button {
+    width: 46px; height: 46px; border-radius: 50%; border: 0; cursor: pointer;
+    background: radial-gradient(circle at 35% 30%, #fff3c9, #e3762b 60%, #b9531a);
+    box-shadow: 0 4px 0 #8c3d10, 0 6px 8px rgba(0,0,0,.2); transition: transform .06s, box-shadow .06s;
+  }
+  .buttons button:active { transform: translateY(3px); box-shadow: 0 1px 0 #8c3d10; }
+  .buttons button:nth-child(2) { margin-top: 14px; }
+  .btn-labels { display: flex; gap: 26px; font: 11px var(--mono); color: var(--muted); }
+  .btn-labels span { width: 46px; text-align: center; }
+  .btn-labels span:nth-child(2) { margin-top: 0; }
+
+  /* ---------- panel ---------- */
+  .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 600px) { .panel { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { margin: 0 0 10px; font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  .big { font: 700 40px/1 var(--mono); }
+  .big small { font-size: 16px; color: var(--muted); font-weight: 500; }
+  .meter { height: 12px; border-radius: 99px; background: #f1e7cf; overflow: hidden; margin: 10px 0 6px; }
+  .meter i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--sun), var(--sun-deep)); transition: width .8s; }
+  .note { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font: 12px var(--mono); padding: 3px 9px; border-radius: 99px; background: #f6efdc; color: #5d4f37; }
+  .stats2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat .v { font: 700 28px/1.1 var(--mono); }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .debt .v { color: var(--bad); }
+  .stages { display: flex; justify-content: space-between; margin-top: 12px; font: 11px var(--mono); color: #b3a588; }
+  .stages span.on { color: var(--ink); font-weight: 700; }
+  .stepper { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .stepper button, .action {
+    font: 600 14px var(--mono); border: 1px solid var(--line); background: #fff; color: var(--ink);
+    border-radius: 10px; padding: 7px 12px; cursor: pointer;
+  }
+  .stepper button:hover, .action:hover { background: #fdf3da; }
+  .action.primary { background: var(--sun); border-color: var(--sun-deep); }
+  .action.primary:hover { background: #f8c650; }
+  .stepper .val { font: 700 26px var(--mono); min-width: 74px; text-align: center; }
+  .cal { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; align-items: end; height: 86px; }
+  .cal .d { display: flex; flex-direction: column; align-items: center; gap: 3px; height: 100%; justify-content: flex-end; }
+  .cal .b { width: 100%; max-width: 22px; border-radius: 5px 5px 2px 2px; background: #e8dcc0; min-height: 3px; }
+  .cal .b.met { background: var(--sun); }
+  .cal .lbl { font: 10px var(--mono); color: var(--muted); }
+  .cal .ic { font-size: 12px; line-height: 1; }
+  .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; align-items: end; height: 70px; margin-top: 6px; }
+  .hours div { background: #efe6cf; border-radius: 3px 3px 0 0; min-height: 2px; position: relative; }
+  .hours div.sun { background: var(--sun); }
+  .hours div.now { outline: 2px solid var(--ink); }
+  .hrs-axis { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--muted); margin-top: 4px; }
+  .ach { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .ach div { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px; color: #b3a588; }
+  .ach div.got { border-style: solid; border-color: var(--sun); background: #fff6dc; color: var(--ink); }
+  .ach b { display: block; font: 600 13px var(--mono); }
+  .ach small { font-size: 12px; }
+  .demo { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chat { display: flex; flex-direction: column; gap: 6px; }
+  .chat .you, .chat .fl { max-width: 80%; padding: 7px 12px; border-radius: 14px; font-size: 14px; }
+  .chat .you { align-self: flex-end; background: #f1e7cf; border-bottom-right-radius: 4px; }
+  .chat .fl { align-self: flex-start; background: #fff3c4; border: 1px solid #f3d98a; border-bottom-left-radius: 4px; }
+  .empty { color: var(--muted); font-size: 13px; padding: 10px 0; }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 10px; font: 13px var(--mono); opacity: 0; transition: opacity .3s; pointer-events: none; }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<header>
+  <h1>D-LIGHT</h1>
+  <span class="sub">a sunflower fed by the sunlight you collect</span>
+  <span class="pill" id="conn">connecting…</span>
+</header>
+
+<main>
+  <section class="device-wrap">
+    <div class="device">
+      <div class="brand">D·LIGHT</div>
+      <div class="lcd-frame">
+        <div class="lcd" id="lcd">
+          <canvas id="pixel" width="64" height="64"></canvas>
+          <div class="tag" id="lcdTag"></div>
+          <div class="overlay" id="overlay"></div>
+          <div class="speech" id="speech">…</div>
+        </div>
+      </div>
+      <div class="buttons">
+        <button id="bStats" title="Stats"></button>
+        <button id="bPet" title="Pet"></button>
+        <button id="bReplay" title="Replay today"></button>
+      </div>
+    </div>
+    <div class="btn-labels"><span>stats</span><span>pet</span><span>replay</span></div>
+  </section>
+
+  <section class="panel">
+    <div class="card">
+      <h2>Today's sunlight</h2>
+      <div class="big" id="todaySun">0 <small>/ 30 min</small></div>
+      <div class="meter"><i id="todayBar" style="width:0"></i></div>
+      <div class="note" id="todayNote"></div>
+      <div class="chips" id="todayChips"></div>
+    </div>
+
+    <div class="card">
+      <h2>Growth</h2>
+      <div class="big" id="stageName">Seed</div>
+      <div class="meter"><i id="xpBar" style="width:0"></i></div>
+      <div class="note" id="xpNote"></div>
+      <div class="stages" id="stages"></div>
+    </div>
+
+    <div class="card">
+      <h2>Today's promise</h2>
+      <div class="note" id="promiseNote">How many sun minutes will you get today?</div>
+      <div class="stepper">
+        <button id="pMinus">−</button>
+        <div class="val" id="pVal">30</div>
+        <button id="pPlus">+</button>
+        <button class="action primary" id="pSave">Promise</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Sunlight debt &amp; streak</h2>
+      <div class="stats2">
+        <div class="stat debt"><div class="v" id="debt">0</div><div class="k">minutes owed (+10%/day)</div></div>
+        <div class="stat"><div class="v" id="streak">0</div><div class="k">day streak · best <span id="best">0</span></div></div>
+      </div>
+      <div class="note" id="healthNote" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card wide">
+      <h2>Today, hour by hour <span style="text-transform:none;letter-spacing:0">· press replay on the flower</span></h2>
+      <div class="hours" id="hours"></div>
+      <div class="hrs-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+    </div>
+
+    <div class="card wide">
+      <h2>Last 14 days</h2>
+      <div class="cal" id="cal"></div>
+    </div>
+
+    <div class="card wide">
+      <h2>Talk to the flower</h2>
+      <div class="chat" id="chat"><div class="empty">Double-click the flower's knob, or press Talk, then speak for 5 seconds.</div></div>
+      <button class="action primary" id="bTalk" style="margin-top:10px">🎤 Talk</button>
+    </div>
+
+    <div class="card wide">
+      <h2>Achievements</h2>
+      <div class="ach" id="ach"></div>
+    </div>
+
+    <div class="card wide">
+      <h2>Demo controls</h2>
+      <div class="demo">
+        <button class="action" data-demo="sunny">☀ Sunny day</button>
+        <button class="action" data-demo="dark">☁ Dark day</button>
+        <button class="action" data-demo="joy">✦ Joy</button>
+        <button class="action" id="dWeek">Fill last week</button>
+        <button class="action" id="dReset">Clear promises</button>
+      </div>
+      <div class="note" id="demoNote" style="margin-top:8px">Sunny, Dark and Joy are the same as the badge's long press: the physical flower acts them out and this page follows. Fill last week writes 6 made-up days before today (demo folder only).</div>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Data: poll the Pi. MOCK is filled in only for the offline preview build.
+// ---------------------------------------------------------------------------
+const MOCK = /*MOCK*/null;
+let S = null, lastEvent = null, mockIdx = 0, goalDraft = null;
+const $ = id => document.getElementById(id);
+
+async function poll() {
+  if (MOCK) return;
+  try {
+    const r = await fetch('api/state', {cache: 'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    const s = await r.json();
+    if (lastEvent !== null && s.last_event_id > lastEvent) {
+      const evs = await (await fetch('api/events?since=' + lastEvent)).json();
+      for (const e of evs) {
+        if (e.type === 'feed' && e.date === s.today) startFeed(e.sun_minutes);
+        else if (e.type === 'feed') toast(`New data for ${e.date}: ${e.sun_minutes} bright minutes`);
+        if (e.type === 'chat') { $('speech').textContent = e.answer; petUntil = performance.now() + 3000; setTimeout(() => { petUntil = 0; render(); }, 3000); }
+        if (e.type === 'joy') { petUntil = performance.now() + 4000; $('speech').textContent = 'SUNSHINE!! ✦'; setTimeout(() => { petUntil = 0; render(); }, 4000); }
+      }
+    }
+    lastEvent = s.last_event_id;
+    S = s; $('conn').textContent = 'live · Pi'; render();
+  } catch (e) {
+    $('conn').textContent = 'offline: cannot reach the Pi';
+  }
+}
+
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  return r.json();
+}
+
+// ---------------------------------------------------------------------------
+// Panel
+// ---------------------------------------------------------------------------
+const STAGES = [['seed', 0], ['sprout', 30], ['bud', 120], ['bloom', 300], ['giant', 600]];
+const ALL_ACH = [
+  ['early_bird', 'Early Bird', '10+ sun minutes before 10am'],
+  ['sun_hunter', 'Sun Hunter', 'Found 10,000+ lux'],
+  ['streak_3', '3-Day Streak', 'Hit your goal 3 days in a row'],
+  ['first_bloom', 'First Bloom', 'Grew into a full sunflower'],
+  ['debt_free', 'Debt Free', 'Paid back all your sunlight debt'],
+];
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const fmtDay = d => { const [y, m, dd] = d.split('-').map(Number); return `${m}/${dd}`; };
+
+function render() {
+  if (!S) return;
+  // Today
+  $('todaySun').innerHTML = `${S.today_sun} <small>/ ${S.today_goal} min</small>`;
+  $('todayBar').style.width = Math.min(100, 100 * S.today_sun / S.today_goal) + '%';
+  const det = S.today_detail;
+  $('todayNote').textContent = !S.today_docked
+    ? "Today's sunlight arrives when you dock your badge tonight."
+    : S.today_sun >= S.today_goal ? 'Goal reached. Your flower is full of energy.' : `${S.today_goal - S.today_sun} minutes short of today's goal.`;
+  $('todayChips').innerHTML = det ? [
+    `morning ☀ ${det.morning_sun} min`,
+    `peak ${det.max_lux.toLocaleString()} lux @ ${det.peak_time}`,
+    `max UV ${det.max_uvi.toFixed(1)}`,
+    det.first_sun ? `bright ${det.first_sun}–${det.last_sun}` : 'no bright light today',
+    det.flower_state ? `flower: ${det.flower_state.replace('_', ' ')}` : '',
+    det.vitd_iu != null ? `~${det.vitd_iu} IU vit D (rough)` : '',
+    S.sunset ? `sunset ${S.sunset}` : '',
+  ].filter(Boolean).map(c => `<span class="chip">${c}</span>`).join('')
+    : (S.sunset ? `<span class="chip">sunrise ${S.sunrise}</span><span class="chip">sunset ${S.sunset}</span>` : '');
+
+  // Growth
+  $('stageName').textContent = cap(S.stage);
+  const cur = STAGES.find(s => s[0] === S.stage)[1];
+  $('xpBar').style.width = S.next_stage_at ? (100 * (S.xp - cur) / (S.next_stage_at - cur)) + '%' : '100%';
+  $('xpNote').textContent = S.next_stage_at
+    ? `${S.xp} sun minutes collected · ${S.next_stage_at - S.xp} more to grow`
+    : `${S.xp} sun minutes collected · fully grown!`;
+  $('stages').innerHTML = STAGES.map(s => `<span class="${s[0] === S.stage ? 'on' : ''}">${s[0]}</span>`).join('');
+
+  // Promise
+  if (goalDraft === null) goalDraft = S.today_goal;
+  $('pVal').textContent = goalDraft;
+  $('promiseNote').textContent = S.today_promised
+    ? `You promised ${S.today_goal} minutes today. The flower will check when you dock.`
+    : 'How many sun minutes will you get today? The flower will hold you to it.';
+
+  // Debt
+  $('debt').textContent = S.debt;
+  $('streak').textContent = S.streak;
+  $('best').textContent = S.best_streak;
+  $('healthNote').textContent = `Health: ${S.health}${S.sulking ? ' · sulking (3 dark days)' : ''} · ${S.days_met}/${S.days_recorded} days on goal`;
+
+  // Hours
+  const hr = S.hourly.length ? S.hourly : Array.from({length: 24}, (_, h) => ({hour: h, sun_minutes: 0, avg_lux: null}));
+  $('hours').innerHTML = hr.map(h => {
+    const v = h.sun_minutes > 0 ? 18 + 82 * Math.min(1, h.sun_minutes / 60) : (h.avg_lux ? 6 : 2);
+    return `<div class="${h.sun_minutes > 0 ? 'sun' : ''} ${replay && replay.hour === h.hour ? 'now' : ''}" style="height:${v}%" title="${h.hour}:00 · ${h.sun_minutes} sun min · avg ${h.avg_lux ?? '–'} lux"></div>`;
+  }).join('');
+
+  // Calendar
+  $('cal').innerHTML = S.history.length ? S.history.map(d => {
+    const h = 10 + 90 * Math.min(1, d.sun / Math.max(d.goal * 2, 1));
+    return `<div class="d" title="${d.date}: ${d.sun}/${d.goal} min"><span class="ic">${d.met ? '🌻' : '🥀'}</span><div class="b ${d.met ? 'met' : ''}" style="height:${h}%"></div><span class="lbl">${fmtDay(d.date)}</span></div>`;
+  }).join('') : '<div class="empty" style="grid-column:1/-1">No days yet. Dock your badge to start.</div>';
+
+  // Conversation
+  if (S.chats && S.chats.length) $('chat').innerHTML = S.chats.map(c =>
+    `<div class="you">${esc(c.heard)}</div><div class="fl">🌻 ${esc(c.answer)}</div>`).join('');
+
+  // Achievements
+  const got = new Set(S.achievements.map(a => a.id));
+  $('ach').innerHTML = ALL_ACH.map(([id, n, d]) => `<div class="${got.has(id) ? 'got' : ''}"><b>${got.has(id) ? '★ ' : '☆ '}${n}</b><small>${d}</small></div>`).join('');
+
+  $('lcd').classList.toggle('night', !!S.is_night && !replay);
+  if (!replay && !feed && !petUntil) $('speech').textContent = S.message;
+  if (statsOpen) renderOverlay();
+}
+
+// ---------------------------------------------------------------------------
+// Pixel flower
+// ---------------------------------------------------------------------------
+const cv = $('pixel'), ctx = cv.getContext('2d');
+const P = (x, y, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); };
+const R = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+
+const PALETTE = {
+  thriving: {petal: '#f7c531', petal2: '#e8a21a', stem: '#4e9a3a', leaf: '#5fb046'},
+  okay:     {petal: '#f2c03a', petal2: '#d9971f', stem: '#58963f', leaf: '#68a84c'},
+  thirsty:  {petal: '#d9b25a', petal2: '#b98a3c', stem: '#7d9446', leaf: '#8ea455'},
+  wilting:  {petal: '#a99a7a', petal2: '#8a7b5f', stem: '#86855a', leaf: '#97926a'},
+};
+
+let feed = null, replay = null, petUntil = 0, statsOpen = false, tick = 0, headX = 32, headY = 44;
+
+function lerpColor(a, b, t) {
+  const pa = a.match(/\w\w/g).map(h => parseInt(h, 16)), pb = b.match(/\w\w/g).map(h => parseInt(h, 16));
+  return '#' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
+function draw() {
+  tick++;
+  const s = S || {stage: 'seed', health: 'okay', energy: 0, sulking: false, is_night: false};
+  const now = performance.now();
+
+  // --- what the flower is doing this frame ---
+  let energy = s.energy / 100, night = s.is_night, sulk = s.sulking, mood;
+  let bg = '#eef0c8';
+  if (replay) {
+    const h = replay.data[replay.hour] || {sun_minutes: 0, avg_lux: null};
+    const lux = h.avg_lux || 0;
+    const b = Math.min(1, Math.log10(1 + lux) / 4.3);   // ~20,000 lux = full bright
+    bg = lerpColor('#28305a', '#fff3b0', b);
+    energy = Math.min(1, h.sun_minutes / 30);
+    night = b < 0.25; sulk = false;
+  } else if (night) bg = '#232a4a';
+  $('lcd').style.background = bg;
+
+  const petting = now < petUntil;
+  if (feed || petting || (replay && energy > 0.5)) mood = 'happy';
+  else if (night) mood = 'sleep';
+  else if (s.health === 'thirsty' || s.health === 'wilting') mood = 'sad';
+  else if (energy >= 1) mood = 'happy';
+  else mood = 'normal';
+  const health = replay ? (energy > 0.3 ? 'thriving' : 'okay') : s.health;
+  const pal = PALETTE[health] || PALETTE.okay;
+
+  R(0, 0, 64, 64, bg);
+
+  // sky: sun or moon + stars
+  if (night) {
+    for (const [x, y] of [[6, 6], [14, 11], [50, 5], [58, 14], [40, 9], [9, 20]]) if ((tick >> 3) % 7 !== (x % 7)) P(x, y, '#d6dbff');
+    R(52, 5, 4, 4, '#f3efc4'); P(52, 5, bg); P(53, 6, bg);
+  } else {
+    const sx = 55, sy = 8, glow = replay ? 1 : 0.6 + 0.4 * energy;
+    R(sx - 2, sy - 2, 5, 5, glow > 0.7 ? '#f7b52a' : '#e7c46a');
+    if ((tick >> 2) % 2) { P(sx, sy - 4, '#f7b52a'); P(sx, sy + 4, '#f7b52a'); P(sx - 4, sy, '#f7b52a'); P(sx + 4, sy, '#f7b52a'); }
+    else { P(sx - 3, sy - 3, '#f7b52a'); P(sx + 3, sy - 3, '#f7b52a'); P(sx - 3, sy + 3, '#f7b52a'); P(sx + 3, sy + 3, '#f7b52a'); }
+  }
+
+  // pot
+  R(21, 51, 22, 3, '#a9512d');
+  for (let y = 54; y < 62; y++) { const inset = Math.floor((y - 54) / 3); R(23 + inset, y, 18 - 2 * inset, 1, y < 56 ? '#c8673d' : '#bb5d36'); }
+  R(23, 51, 18, 1, '#5b3a22');   // soil line
+
+  const heights = {seed: 0, sprout: 9, bud: 17, bloom: 24, giant: 30};
+  const radii = {seed: 0, sprout: 0, bud: 3, bloom: 5, giant: 6};
+  const H = heights[s.stage] ?? 0, r = radii[s.stage] ?? 0;
+  const baseX = 32, baseY = 50;
+
+  if (s.stage === 'seed') {
+    headX = 32; headY = 48;
+    R(30, 49, 4, 2, '#6d4a2b'); P(31, 48, '#8a6239');
+    if (s.xp > 0) { P(32, 47, pal.leaf); P(33, 46, pal.leaf); }
+    drawSpeechMarks(mood, 36, 42); return finishFrame();
+  }
+
+  // sway + droop
+  const amp = sulk || night ? 0 : (feed ? 2.5 : 0.6 + 2.4 * energy);
+  const sway = Math.sin(now / (feed ? 160 : 420)) * amp;
+  const droop = replay ? 0 : ({thirsty: 3, wilting: 6}[s.health] || 0);
+  const topX = baseX + sway + droop, topY = baseY - H + (droop ? droop * 0.6 : 0);
+  const bounce = (feed || petting) ? -Math.abs(Math.sin(now / 120)) * 1.5 : 0;
+
+  // stem (quadratic bend toward the head)
+  for (let i = 0; i <= H; i++) {
+    const t = i / Math.max(1, H);
+    P(baseX + (topX - baseX) * t * t, baseY - i * ((baseY - topY) / Math.max(1, H)), pal.stem);
+  }
+  // leaves
+  const ly = baseY - Math.max(3, Math.floor(H * 0.45)), lx = baseX + (topX - baseX) * 0.2;
+  const lw = s.stage === 'sprout' ? 3 : 4, dropL = droop ? 1 : 0;
+  for (let k = 1; k <= lw; k++) { P(lx - k, ly - (lw - k) / 2 + dropL * k / 2, pal.leaf); P(lx - k, ly - (lw - k) / 2 + 1 + dropL * k / 2, pal.leaf); }
+  for (let k = 1; k <= lw; k++) { P(lx + k, ly + 2 - (lw - k) / 2 + dropL * k / 2, pal.leaf); P(lx + k, ly + 3 - (lw - k) / 2 + dropL * k / 2, pal.leaf); }
+
+  const cx = Math.round(topX), cy = Math.round(topY - r + bounce);
+  headX = cx; headY = cy;
+  if (s.stage === 'sprout') {
+    R(cx - 3, cy - 1, 3, 2, pal.leaf); R(cx + 1, cy - 1, 3, 2, pal.leaf);
+    drawSpeechMarks(mood, cx + 4, cy - 8); return finishFrame();
+  }
+
+  // petals: scalloped ring
+  const n = s.stage === 'giant' ? 16 : 12, plen = s.stage === 'bud' ? 2 : (s.stage === 'giant' ? 5 : 4);
+  for (let y = -r - plen - 1; y <= r + plen + 1; y++) for (let x = -r - plen - 1; x <= r + plen + 1; x++) {
+    const d = Math.hypot(x, y), a = Math.atan2(y, x);
+    const edge = r + plen * (0.45 + 0.55 * Math.abs(Math.cos(a * n / 2)));
+    if (d >= r - 0.2 && d <= edge) P(cx + x, cy + y, d > edge - 1.2 ? pal.petal2 : pal.petal);
+  }
+  // center
+  const center = sulk ? '#5e3a1c' : '#a8692e';
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    const d = Math.hypot(x, y);
+    if (d <= r + 0.3) P(cx + x, cy + y, (x * 3 + y * 5) % 4 === 0 && d > r - 2 ? '#8c5524' : center);
+  }
+  if (s.stage === 'bud') { drawSpeechMarks(mood, cx + 6, cy - 8); return finishFrame(); }
+
+  // face
+  if (!sulk) {
+    const ink = '#3a1f0c', ex = 2, ey = cy - 1;
+    if (mood === 'sleep') { R(cx - ex - 1, ey, 2, 1, ink); R(cx + ex, ey, 2, 1, ink); }
+    else if (mood === 'happy') {
+      P(cx - ex - 1, ey, ink); P(cx - ex, ey - 1, ink); P(cx - ex + 1, ey, ink);
+      P(cx + ex - 1, ey, ink); P(cx + ex, ey - 1, ink); P(cx + ex + 1, ey, ink);
+    } else { const blink = (tick % 60) < 3; R(cx - ex, ey - (blink ? 0 : 1), 1, blink ? 1 : 2, ink); R(cx + ex, ey - (blink ? 0 : 1), 1, blink ? 1 : 2, ink); }
+    if (mood === 'happy' || mood === 'normal') { R(cx - 1, cy + 2, 3, 1, ink); P(cx - 2, cy + 1, ink); P(cx + 2, cy + 1, ink); }
+    else if (mood === 'sad') { R(cx - 1, cy + 1, 3, 1, ink); P(cx - 2, cy + 2, ink); P(cx + 2, cy + 2, ink); }
+    else if (mood === 'sleep') { R(cx - 1, cy + 2, 2, 1, ink); }
+    if (mood === 'happy' && r >= 5) { P(cx - 4, cy + 1, '#e98a7a'); P(cx + 4, cy + 1, '#e98a7a'); }
+  }
+  drawSpeechMarks(mood, cx + r + plen - 1, cy - r - plen, sulk);
+  finishFrame();
+}
+
+function drawSpeechMarks(mood, x, y, sulk) {
+  const ink = S && S.is_night && !replay ? '#cfd5ff' : '#3c3a1c';
+  if (mood === 'sleep' && (tick >> 4) % 2) { R(x, y, 3, 1, ink); P(x + 1, y + 1, ink); R(x, y + 2, 3, 1, ink); }
+  if (sulk && (tick >> 3) % 3 !== 0) { R(x, y, 1, 3, '#c2563b'); P(x, y + 4, '#c2563b'); }   // "!"
+  if (performance.now() < petUntil) { // heart
+    const hx = x - 2, hy = y - 2 - ((tick >> 2) % 4);
+    P(hx, hy, '#e2525c'); P(hx + 2, hy, '#e2525c'); R(hx - 1 + 1, hy + 1, 3, 1, '#e2525c'); P(hx + 1, hy + 2, '#e2525c');
+  }
+}
+
+function finishFrame() {
+  // feeding particles
+  if (feed) {
+    const tx = headX, ty = headY;
+    if (feed.spawned < feed.total) { feed.parts.push({x: 4 + Math.random() * 56, y: 0, sp: 0.9 + Math.random() * 0.8}); feed.spawned++; }
+    for (const p of feed.parts) { p.x += (tx - p.x) * 0.06; p.y += p.sp + (ty - p.y) * 0.03; }
+    const before = feed.parts.length;
+    feed.parts = feed.parts.filter(p => !(Math.abs(p.x - tx) < 4 && p.y > ty - 3));
+    feed.eaten += before - feed.parts.length;
+    for (const p of feed.parts) { P(p.x, p.y, '#f7b52a'); P(p.x + 1, p.y, '#ffe27a'); }
+    const shown = Math.round(feed.minutes * Math.min(1, feed.eaten / Math.max(1, feed.total)));
+    $('speech').textContent = `nom nom... +${shown} sun minutes`;
+    if (feed.spawned >= feed.total && feed.parts.length === 0) {
+      feed.doneAt = feed.doneAt || performance.now();
+      $('speech').textContent = feed.minutes > 0 ? `+${feed.minutes} sun minutes! Thank you!` : 'Nothing to eat today... 🥀';
+      if (performance.now() - feed.doneAt > 2200) { feed = null; render(); }
+    }
+  }
+  if (replay) {
+    const elapsed = performance.now() - replay.start, hour = Math.min(23, Math.floor(elapsed / 380));
+    if (hour !== replay.hour) { replay.hour = hour; render(); }
+    const h = replay.data[hour] || {sun_minutes: 0, avg_lux: null};
+    $('lcdTag').textContent = `REPLAY ${String(hour).padStart(2, '0')}:00`;
+    $('speech').textContent = h.sun_minutes > 0 ? `${String(hour).padStart(2, '0')}:00 ☀ ${h.sun_minutes} sun min!` :
+      (h.avg_lux === null ? `${String(hour).padStart(2, '0')}:00 · badge docked` : `${String(hour).padStart(2, '0')}:00 · ${h.avg_lux} lux, indoors`);
+    if (elapsed > 24 * 380 + 800) { replay = null; $('lcdTag').textContent = ''; render(); }
+  }
+}
+
+function startFeed(minutes) {
+  replay = null; $('lcdTag').textContent = '';
+  feed = {minutes: Math.round(minutes || 0), total: Math.min(45, Math.max(3, Math.round((minutes || 0) / 2))), spawned: 0, eaten: 0, parts: []};
+  if (!minutes) feed.total = 0;
+}
+
+setInterval(draw, 1000 / 14);
+
+// ---------------------------------------------------------------------------
+// Device buttons
+// ---------------------------------------------------------------------------
+function renderOverlay() {
+  if (!S) return;
+  const pct = Math.min(100, 100 * S.today_sun / S.today_goal);
+  $('overlay').innerHTML = `
+    <div class="row"><b>STAGE</b><span>${S.stage.toUpperCase()}</span></div>
+    <div class="row"><b>TODAY</b><span>${S.today_sun}/${S.today_goal} MIN</span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="row"><b>ENERGY</b><span>${S.energy}%</span></div>
+    <div class="bar"><i style="width:${S.energy}%"></i></div>
+    <div class="row"><b>DEBT</b><span>${S.debt} MIN</span></div>
+    <div class="row"><b>STREAK</b><span>${S.streak} DAYS</span></div>
+    <div class="row"><b>HEALTH</b><span>${S.health.toUpperCase()}</span></div>
+    <div class="row"><b>SUNSET</b><span>${S.sunset || '--'}</span></div>`;
+}
+$('bStats').onclick = () => { statsOpen = !statsOpen; $('overlay').classList.toggle('show', statsOpen); renderOverlay(); };
+$('bPet').onclick = () => {
+  if (!S) return;
+  petUntil = performance.now() + 2200;
+  const lines = S.sulking ? ["...fine. One pat. I'm still mad.", 'Pats are nice, but sunlight is nicer.']
+    : S.is_night ? ['Mmm... goodnight...', 'zzz... (happy wiggle)']
+    : ['Hehe, that tickles!', 'More sun please!', `${S.xp} sun minutes so far. We're growing!`, S.message];
+  $('speech').textContent = lines[Math.floor(Math.random() * lines.length)];
+  setTimeout(() => { petUntil = 0; render(); }, 2300);
+};
+$('bReplay').onclick = () => {
+  if (!S || !S.hourly.length) { toast('Nothing to replay yet: dock a day first'); return; }
+  feed = null; replay = {start: performance.now(), hour: -1, data: S.hourly};
+};
+
+// ---------------------------------------------------------------------------
+// Promise + demo
+// ---------------------------------------------------------------------------
+$('pMinus').onclick = () => { goalDraft = Math.max(5, (goalDraft || 30) - 5); $('pVal').textContent = goalDraft; };
+$('pPlus').onclick = () => { goalDraft = Math.min(240, (goalDraft || 30) + 5); $('pVal').textContent = goalDraft; };
+$('pSave').onclick = async () => {
+  if (MOCK) { S.today_goal = goalDraft; S.today_promised = true; render(); toast(`Promised ${goalDraft} minutes`); return; }
+  await post('api/promise', {minutes: goalDraft}); await poll(); toast(`Promised ${goalDraft} minutes`);
+};
+document.querySelectorAll('[data-demo]').forEach(b => b.onclick = async () => {
+  if (MOCK) { mockStep(); return; }
+  const r = await post('api/demo/flower', {cmd: b.dataset.demo});
+  if (!r.ok) { toast(r.error || 'demo failed'); return; }
+  toast(b.dataset.demo === 'joy' ? 'The flower is jumping for joy' : 'The flower is acting it out…');
+  setTimeout(poll, 1500);
+});
+$('bTalk').onclick = async () => {
+  if (MOCK) { toast('In the preview the flower cannot hear you: this runs on the Pi'); return; }
+  const r = await post('api/demo/flower', {cmd: 'talk'});
+  toast(r.ok ? 'Listening for 5 seconds: talk to the flower!' : (r.error || 'failed'));
+};
+$('dWeek').onclick = async () => {
+  if (MOCK) { mockIdx = 0; S = structuredClone(MOCK.states[0]); goalDraft = null; render(); toast('Preview restarted'); return; }
+  const r = await post('api/demo/week');
+  toast(r.ok ? `Filled ${r.written.length} days before today` : (r.error || 'failed')); await poll();
+};
+$('dReset').onclick = async () => {
+  if (MOCK) { S.today_promised = false; S.today_goal = 30; goalDraft = null; render(); return; }
+  if (!confirmReset()) return;
+  await post('api/demo/reset'); goalDraft = null; await poll(); toast('Promises cleared');
+};
+function confirmReset() { const b = $('dReset'); if (b.dataset.armed) { delete b.dataset.armed; b.textContent = 'Clear promises'; return true; } b.dataset.armed = 1; b.textContent = 'Click again to clear'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear promises'; }, 3000); return false; }
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 2200); }
+
+// Offline preview: step through days captured from the real backend.
+function mockStep() {
+  if (mockIdx >= MOCK.states.length - 1) { toast('End of the preview week. Press Reset.'); return; }
+  mockIdx++; S = structuredClone(MOCK.states[mockIdx]); goalDraft = null;
+  startFeed(MOCK.feeds[mockIdx]); render();
+}
+if (MOCK) {
+  S = structuredClone(MOCK.states[0]);
+  $('conn').textContent = 'preview · fake data';
+  $('demoNote').textContent = 'Preview mode: Sunny, Dark or Joy moves to the next day of a pre-recorded week (sunny, overcast, 3 indoor days, then sun again). Fill last week restarts it. On the Pi these buttons drive the real flower.';
+  render();
+} else {
+  poll(); setInterval(poll, 3000);
+}
+</script>
+</body>
+</html>

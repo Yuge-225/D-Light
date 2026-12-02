@@ -29,7 +29,7 @@ import types
 from pathlib import Path
 
 FIRMWARE = Path(__file__).resolve().parent.parent
-FIRMWARE_MODULES = ("check_console", "dlight_log", "dlight_demo", "dlight_pet")
+FIRMWARE_MODULES = ("check_console", "dlight_log", "dlight_demo", "dlight_pet", "dlight_sim")
 EPOCH0 = 946_684_800 + 3600  # a board whose clock was never set counts from the year 2000
 BOOT_S = 1.2  # guess: seconds from a deep-sleep wake to the first line of code.py
 RELOAD_S = 0.3  # the same after a simulated deep sleep (USB connected)

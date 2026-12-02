@@ -1,0 +1,202 @@
+"""D-Light web flower: a tamagotchi fed by the sunlight your badge collects.
+
+It sits beside the teammates' sunflower program on the Pi and only reads its
+data folder, so nothing in the badge, the bridge or the sunflower changes:
+
+    badge --USB--> badge_dock.py --POST :8765/api/sync--> sunflower program
+                                                            |
+                                    <data>/samples/YYYY-MM-DD.jsonl
+                                                            |
+                                         this server (reads) --> web page
+
+Run on the Pi:
+    pip install flask
+    SUNFLOWER_REPO=~/IDD_Final_Project python3 app.py     # http://<pi>:8000
+"""
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+from zoneinfo import ZoneInfo
+
+from flask import Flask, jsonify, request, send_from_directory
+
+import pet
+import sunflower_data
+from store import Store
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TZ = ZoneInfo(os.environ.get("DLIGHT_TZ", "America/New_York"))
+FLOWER_DATA = os.path.expanduser(os.environ.get("DLIGHT_SUNFLOWER_DATA", sunflower_data.default_data_dir()))
+DEMO_URL = os.environ.get("DLIGHT_DEMO_URL", "http://127.0.0.1:8766")   # flower_demo.py
+FAKE_GENERATOR = os.environ.get(
+    "DLIGHT_FAKE_GENERATOR", os.path.join(HERE, "..", "badge", "tools", "fake_badge_data.py"))
+
+app = Flask(__name__, static_folder="static")
+store = Store(os.path.join(HERE, "data", "web_state.json"))
+flower = sunflower_data.SunflowerData(FLOWER_DATA)
+
+
+# --- watch the sunflower's data folder: a changed day file = the flower was fed ---
+
+class Watcher:
+    def __init__(self):
+        self.seen = flower.signatures()   # what was there at start-up is not "new"
+        self.lock = threading.Lock()
+
+    def check(self):
+        with self.lock:
+            now = flower.signatures()
+            changed = sorted(d for d, sig in now.items() if self.seen.get(d) != sig)
+            self.seen = now
+        if changed:
+            days = flower.days()
+            for d in changed:
+                if d in days:
+                    store.add_event("feed", date=d, sun_minutes=round(days[d]["sun_minutes"]),
+                                    samples=days[d]["samples"])
+                    print(f"[watch] {d}: fed, {round(days[d]['sun_minutes'])} bright minutes")
+
+    def accept_current(self):
+        """After the web page itself wrote files (demo week), don't animate them."""
+        with self.lock:
+            self.seen = flower.signatures()
+
+
+watcher = Watcher()
+
+
+def watch_loop():
+    while True:
+        try:
+            watcher.check()
+        except Exception as e:   # a half-written line, a missing folder...
+            print(f"[watch] {e}")
+        time.sleep(1.5)
+
+
+def state_now():
+    return pet.compute_state(flower.days(), store.snapshot(), dt.datetime.now(dt.timezone.utc), TZ)
+
+
+# --- pages and API --------------------------------------------------------------
+
+@app.get("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/api/state")
+def api_state():
+    s = state_now()
+    s["data_folder"] = FLOWER_DATA
+    s["chats"] = [e for e in store.snapshot()["events"] if e["type"] == "chat"][-4:]
+    return jsonify(s)
+
+
+@app.post("/api/chat")
+def api_chat():
+    """flower_plus.py reports each exchange here, so the page can show what was heard."""
+    body = request.get_json(silent=True) or {}
+    heard, answer = str(body.get("heard", ""))[:500], str(body.get("answer", ""))[:800]
+    return jsonify({"ok": True, "event": store.add_event("chat", heard=heard, answer=answer)})
+
+
+@app.get("/api/events")
+def api_events():
+    return jsonify(store.events_since(int(request.args.get("since", 0))))
+
+
+@app.post("/api/promise")
+def api_promise():
+    minutes = int((request.get_json(silent=True) or {}).get("minutes", pet.DEFAULT_GOAL))
+    minutes = max(5, min(240, minutes))
+    return jsonify({"ok": True, "event": store.set_promise(state_now()["today"], minutes)})
+
+
+# --- demo -------------------------------------------------------------------------
+
+@app.post("/api/demo/flower")
+def api_demo_flower():
+    """Ask flower_demo.py (port 8766) to act out a day: sunny / dark / joy.
+    The physical flower moves and speaks; the web page follows from the data."""
+    cmd = (request.get_json(silent=True) or {}).get("cmd")
+    if cmd not in ("sunny", "dark", "joy", "talk"):
+        return jsonify({"ok": False, "error": "cmd must be sunny, dark, joy or talk"}), 400
+    req = urllib.request.Request(DEMO_URL + "/demo", json.dumps({"cmd": cmd}).encode(),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            reply = json.loads(r.read().decode() or "{}")
+    except (urllib.error.URLError, OSError) as e:
+        return jsonify({"ok": False, "error": f"flower demo wrapper not reachable at {DEMO_URL} "
+                                              f"(start it with start_demo.sh): {e}"}), 502
+    if cmd == "joy":   # joy changes no data, so tell the page directly
+        store.add_event("joy")
+    return jsonify({"ok": True, "flower": reply})
+
+
+# Oldest first. Three dark days at the end, so the flower starts out sulking and
+# a Sunny dock today visibly cheers it up.
+DEMO_WEEK = ["sunny", "sunny", "overcast", "dark", "dark", "dark"]
+
+
+def dark_day(day):
+    """07:00-19:00 of office light, no UV: the same day flower_demo.py's "dark" makes.
+    (The generator's "indoors" day has a lunch by a window that passes 1,000 lux.)"""
+    import random
+    rng = random.Random(f"dark|{day}")
+    start = dt.datetime.combine(day, dt.time(7, 0), tzinfo=TZ).timestamp()
+    return [(start + 60 * m, round(rng.uniform(150, 500), 1), 0.0) for m in range(12 * 60)]
+
+
+def _demo_folder_ok():
+    return "demo" in FLOWER_DATA or os.environ.get("DLIGHT_ALLOW_FAKE") == "1"
+
+
+@app.post("/api/demo/week")
+def api_demo_week():
+    """Fill the 6 days before today with a made-up week, so growth, debt and sulking
+    can be shown in one demo. Only into a demo data folder, never a real one."""
+    if not _demo_folder_ok():
+        return jsonify({"ok": False, "error": f"{FLOWER_DATA} is not a demo folder; "
+                                              "set DLIGHT_ALLOW_FAKE=1 to allow it"}), 403
+    if not os.path.exists(FAKE_GENERATOR):
+        return jsonify({"ok": False, "error": f"fake generator not found at {FAKE_GENERATOR}"}), 500
+    spec = importlib.util.spec_from_file_location("fake_badge_data", FAKE_GENERATOR)
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    today = dt.datetime.now(TZ).date()
+    written = []
+    for i, scenario in enumerate(DEMO_WEEK):
+        day = today - dt.timedelta(days=len(DEMO_WEEK) - i)
+        if scenario == "dark":
+            samples = dark_day(day)
+        else:
+            lines = gen.generate(scenario, day, i + 1, dt.time(7, 30), dt.time(22, 0), str(TZ), False)
+            samples = [(dt.datetime.fromisoformat(o["t"]).timestamp(), o["lux"], o["uvi"])
+                       for o in lines if o.get("type") == "sample"]
+        flower.write_day(day.isoformat(), samples)
+        written.append(day.isoformat())
+    watcher.accept_current()
+    store.add_event("week", dates=written)
+    return jsonify({"ok": True, "written": written, "folder": FLOWER_DATA})
+
+
+@app.post("/api/demo/reset")
+def api_demo_reset():
+    """Clear promises only. Sunlight data belongs to the sunflower program."""
+    store.clear_promises()
+    store.add_event("reset")
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    print(f"reading sunflower data from {FLOWER_DATA}")
+    threading.Thread(target=watch_loop, daemon=True).start()
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), threaded=True)

@@ -18,7 +18,7 @@ from build123d import (Align, Box, Cylinder, Ellipse, Plane, Polyline, Pos, Rot,
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from params import FIT, OLED_BOARD, SERVO_BODY, SERVO_SHAFT_OFFSET  # noqa: E402
+from params import FIT, OLED_BOARD, SERVO_BODY, SERVO_SHAFT_OFFSET, SERVO_TAB_Z  # noqa: E402
 
 MIN = (Align.MIN, Align.MIN, Align.MIN)
 CEN = (Align.CENTER, Align.CENTER, Align.MIN)
@@ -93,6 +93,11 @@ TIE_W = 4.5              # slot width (fits ties up to ~4 mm)
 TIE_Y_IN, TIE_Y_OUT = 28.2, 31.2   # slot just past the centre plate edge, over the floor opening
 TIE_TUNNEL_H = 2.5
 STEM2_H = 130            # foot underside -> top of the arm
+# top-servo cup of stem_v2, screwed like base_v2 (2026-12-02)
+CUP2_DEPTH = SERVO_TAB_Z - 0.3   # servo base -> just under the tabs: tabs rest on the rim
+CUP2_TOP_WALL = 5        # shaft-end wall, thick enough for the tab screw (EAR_HOLE_Y from the body centre)
+CUP2_PILOT_D = 1.8       # M2 self-tapping screw (the servo's own long screw)
+CUP2_PILOT_DEPTH = 8
 
 
 def box(x, y, z, dx, dy, dz):
@@ -104,23 +109,35 @@ def prism_yz(points, x0, width):
     return extrude(make_face(Plane.YZ.offset(x0) * Polyline(*points, close=True)), amount=width)
 
 
-def _post_and_cup(stem_h):
-    """Square post from z=0 to stem_h, with the top-servo arm + cup (opens to -Y) and its brace."""
+def _post_and_cup(stem_h, deep=False):
+    """Square post from z=0 to stem_h, with the top-servo arm + cup (opens to -Y) and its brace.
+    deep=True (stem_v2, 2026-12-02): the cup is as deep as the servo's tabs, so the tabs rest on
+    its rim and a screw holds the servo, like base_v2; the servo base stays where it was."""
     sx, sy = SERVO_BODY
     in_long, in_wide = sx + FIT, sy + FIT
-    cup_h = in_long + 2 * CUP_WALL
+    depth = CUP2_DEPTH if deep else CUP_DEPTH
+    top_wall = CUP2_TOP_WALL if deep else CUP_WALL
+    cup_h = in_long + CUP_WALL + top_wall
     cup_bot = stem_h - cup_h
     w = STEM_W / 2
     part = box(-w, -w, 0, STEM_W, STEM_W, stem_h)
     y_post = -w
-    y_front = y_post - ARM_L - CUP_BACK - CUP_DEPTH
+    y_front = y_post - ARM_L - CUP_BACK - depth
     part += box(-ARM_W / 2, y_front, cup_bot, ARM_W, y_post - y_front + 1, cup_h)
     run = y_post - y_front
     part += prism_yz([(y_post + 1, cup_bot), (y_front, cup_bot), (y_post + 1, cup_bot - run - 1)],
                      -ARM_W / 2, ARM_W)
-    part -= box(-in_wide / 2, y_front - 1, cup_bot + CUP_WALL, in_wide, CUP_DEPTH + 1, in_long)
-    part -= box(-WIRE_NOTCH / 2, y_front - 1, cup_bot - 1, WIRE_NOTCH, CUP_DEPTH + 1, CUP_WALL + 2)
-    shaft_z = stem_h - CUP_WALL - FIT / 2 - SERVO_SHAFT_OFFSET
+    part -= box(-in_wide / 2, y_front - 1, cup_bot + CUP_WALL, in_wide, depth + 1, in_long)
+    part -= box(-WIRE_NOTCH / 2, y_front - 1, cup_bot - 1, WIRE_NOTCH, depth + 1, CUP_WALL + 2)
+    if deep:   # the cable leaves near the servo base: cut the slot on down through the brace below the cup
+        part -= box(-WIRE_NOTCH / 2, y_front - 1, cup_bot - run - 2, WIRE_NOTCH, depth + 2, run + CUP_WALL + 3)
+    if deep:   # M2 self-tap pilot for the tab screw at the shaft end (top), into the rim, along the servo axis
+        hole_z = cup_bot + CUP_WALL + in_long / 2 + EAR_HOLE_Y
+        part -= Pos(0, y_front - 1, hole_z) * Rot(-90, 0, 0) * Cylinder(CUP2_PILOT_D / 2, CUP2_PILOT_DEPTH + 1,
+                                                                     align=CEN)
+        print(f"  top-servo cup {depth:.1f} mm deep (tabs on the rim), pilot hole Ø{CUP2_PILOT_D} x "
+              f"{CUP2_PILOT_DEPTH} mm, {top_wall - (EAR_HOLE_Y - in_long / 2) - CUP2_PILOT_D / 2:.1f} mm wall beyond it")
+    shaft_z = stem_h - top_wall - FIT / 2 - SERVO_SHAFT_OFFSET
     print(f"  top-servo shaft: {shaft_z:.1f} mm above the foot underside, {-y_front:.1f} mm in front of the post")
     return part, shaft_z
 
@@ -141,8 +158,9 @@ def stem_v1():
 
 
 def stem_v2():
-    """Shorter stem with a round foot that turns inside base_v2's collar (the collar takes the side load)."""
-    part, shaft_z = _post_and_cup(STEM2_H)
+    """Shorter stem with a round foot that turns inside base_v2's collar (the collar takes the side load).
+    Both servos are screwed: the bottom horn into the foot, the top servo's tab into the deep cup."""
+    part, shaft_z = _post_and_cup(STEM2_H, deep=True)
     part += Cylinder(FOOT2_R, FOOT2_T, align=CEN)
     for r in _ribs(FOOT2_T, FOOT2_R - STEM_W / 2 - 1):
         part += r
@@ -219,8 +237,9 @@ def horn_recess(z_open, depth, open_up):
     return cut
 
 
-def _head_cuts():
+def _head_cuts(oled_y=OLED_Y):
     """Everything removed from the face: OLED window + pocket, horn slot."""
+    OLED_Y = oled_y  # noqa: N806 (same names as the constants, so head_v1 is unchanged)
     pw, ph = OLED_POCKET
     bw, bh = OLED_BOARD[:2]
     ww, wh = bw - 2 * OLED_LEDGE, bh - 2 * OLED_LEDGE
@@ -254,8 +273,43 @@ def head_fit_test():
     return head_v1(petals=False) & crop
 
 
+# --- head_v2 (2026-12-02): smaller and lighter; every hole the same size as head_v1 ----------
+HEAD2_R = 35             # disc: smallest that keeps 2 mm round the 45 mm OLED (head_v1: 42)
+HEAD2_OLED_Y = 17        # OLED 3 mm nearer the centre so it fits (head_v1: 20)
+HEAD2_THIN = 4           # disc thickness away from the holes (full HEAD_T = 10 only round them)
+HEAD2_HUB_MARGIN = 2.5   # full-thickness material round the OLED / Qwiic / horn cuts
+HEAD2_PETAL_T = 2.4      # head_v1: 3
+HEAD2_PETAL_RINGS = ((24, 12, 38, 0.0), (20, 10, 37, 0.5))   # tips at 50 / 47 mm (head_v1: 80)
+
+
+def head_v2(petals=True):
+    """head_v1, smaller and lighter: Ø100 over the petals (was 160), disc Ø70 (was 84), the disc
+    only 4 mm thick except a hub round the holes; OLED window/pocket, Qwiic room and horn slot
+    are the same size as head_v1. Print face down, like head_v1."""
+    pw, ph = OLED_POCKET
+    m = HEAD2_HUB_MARGIN
+    hub_y0 = -(HORN_W + FIT) / 2 - HORN_SCREW_EXTRA - m        # below the horn slot
+    hub_y1 = HEAD2_OLED_Y + ph / 2 + m                          # above the OLED pocket
+    hub_x = max(pw / 2, (HORN_LEN + 2 * FIT) / 2) + m
+    part = Cylinder(HEAD2_R, HEAD2_THIN, align=CEN)
+    part += Cylinder(HEAD2_R, HEAD_T, align=CEN) & box(-hub_x, hub_y0, 0, 2 * hub_x, hub_y1 - hub_y0, HEAD_T)
+    if petals:
+        step = 360 / PETALS
+        for length, width, r_mid, off in HEAD2_PETAL_RINGS:
+            for i in range(PETALS):
+                a = (i + off) * step
+                part += extrude(Rot(0, 0, a) * Pos(r_mid, 0) * Ellipse(length / 2, width / 2), amount=HEAD2_PETAL_T)
+    part -= _head_cuts(HEAD2_OLED_Y)
+    corner = ((pw / 2) ** 2 + (HEAD2_OLED_Y + ph / 2) ** 2) ** 0.5
+    gap = (HEAD2_OLED_Y - ph / 2 - QWIIC_OUT) - (HORN_W + FIT) / 2
+    tips = max(r + l / 2 for l, w, r, o in HEAD2_PETAL_RINGS)
+    print(f"  disc wall at the OLED corners: {HEAD2_R - corner:.1f} mm; horn slot <-> Qwiic room: {gap:.1f} mm; "
+          f"petal tips at {tips:.0f} mm")
+    return part
+
+
 PARTS = {"stem_v1": stem_v1, "head_v1": head_v1, "head_fit_test": head_fit_test,
-         "stem_v2": stem_v2, "base_v2": base_v2}
+         "stem_v2": stem_v2, "base_v2": base_v2, "head_v2": head_v2}
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(PARTS)

@@ -143,3 +143,16 @@ def test_oled_card_comes_and_goes(tmp_path, capsys):
     assert f.face.current == "card" and "promise kept!" in capsys.readouterr().out
     f.oled_card(f._card_until + 0.1)
     assert f.face.current == face
+
+
+def test_demo_controls_reset_and_replay_the_day(tmp_path, capsys):
+    f = flower(tmp_path)
+    f.handle_command("promise 40")
+    f.handle_command("h cloudy")
+    f.do_act("night")
+    assert f.store.get_day(TODAY).get("night_advice")
+    f.do_act("reset")
+    rec = f.store.get_day(TODAY)
+    assert "promise_min" not in rec and "night_advice" not in rec and f.store.load_samples(TODAY)
+    f.do_act("morning")
+    assert f.mode == "promise"

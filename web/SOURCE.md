@@ -1,0 +1,19 @@
+# Source
+
+Copied from the teammates' repository, unchanged:
+https://github.com/ht534-ui/Interactive-Lab-Hub/tree/Fall2026/Final%20Project/D-Light/web
+(commit e2cdf76, December 1, 2026).
+
+On the Pi it runs at boot as `deploy/dlight-web.service` (http://<pi-address>:8000).
+Fix bugs upstream first, then copy again.
+
+## Changed here
+
+- `talk.py`: the flower answers any question, not only about sunlight (3 sentences, under
+  60 words), and gets live New York weather from Open-Meteo (free, no key; now, today,
+  tomorrow, the next hours, cached 10 minutes) to answer weather questions. `DLIGHT_LAT` /
+  `DLIGHT_LON` change the place.
+- `talk.py` + `flower_plus.py`: Google Gemini as a second service (Groq login failed for us).
+  One call sends the recording and gets back what was heard and the answer. Chosen
+  automatically when `~/dlight_badge/gemini_key.txt` exists (or `DLIGHT_AI=gemini|groq`);
+  model `DLIGHT_GEMINI_MODEL`, default `gemini-3.5-flash-lite` (2.5-flash is closed to new keys), then `DLIGHT_GEMINI_FALLBACK` (`gemini-flash-lite-latest`) on 404/429/5xx. Key: `deploy/set_gemini_key.sh`.

@@ -132,7 +132,7 @@ class Face:
             try:
                 self.oled = adafruit_ssd1306.SSD1306_I2C(
                     C.OLED_WIDTH, C.OLED_HEIGHT, bus, addr=C.OLED_ADDRESS)
-            except OSError as e:                 # unplugged: keep the flower running, print faces instead
+            except (OSError, ValueError) as e:   # unplugged (ValueError = no answer at the address): keep running, print faces
                 print(f"  [face] OLED not found on mux ch {C.OLED_MUX_CHANNEL} ({e}); faces go to the log")
                 self.sim = True
 
@@ -179,16 +179,17 @@ class Face:
         draw_promise(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, minutes)
         self._push(img)
 
-    def show_card(self, face: str, total_min: float, target_min: float, footer: str):
-        """Idle info card: today's bright minutes toward the promise."""
+    def show_card(self, face: str, total_min: float, target_min: float, footer: str, title: str = "Today",
+                  sun: bool = False):
+        """Info card: bright minutes toward the promise (idle card, or the transfer animation)."""
         self.current = "card"
         if self.sim:
-            print(f"  [oled] {face:8s} Today {total_min:.0f}/{target_min:.0f}m  {footer}")
+            print(f"  [oled] {face:8s} {title} {total_min:.0f}/{target_min:.0f}m  {footer}")
             return
         from PIL import Image, ImageDraw
         img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
-        draw_replay(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face, "Today", total_min, target_min,
-                    False, footer)
+        draw_replay(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face, title, total_min, target_min,
+                    sun, footer)
         self._push(img)
 
     def show_replay(self, face: str, clock: str, total_min: float, target_min: float, outside: bool):

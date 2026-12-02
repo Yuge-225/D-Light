@@ -17,11 +17,12 @@ Type commands while it runs: `m` morning (+ promise), `promise 40`, `t` replay t
 
 ### Start at every boot (Pi)
 
-`bash deploy/install_service.sh` (once, on the Pi) installs two user services:
+`bash deploy/install_service.sh` (once, on the Pi) installs three user services:
 
 | Service | Runs | Logs |
 |---|---|---|
-| `sunflower` | the flower through the badge team's demo wrapper `badge/dock/demo/flower_demo.py` (our app unchanged + `demo sunny`, `demo dark`, `joy`), data in `~/dlight_badge/demo_data` | `journalctl --user-unit sunflower -f` |
+| `dlight-web` | the team's web flower `web/app.py` on **port 8000** (tamagotchi, growth, debt, sulking, 14 days, replay, demo buttons); it only reads `~/dlight_badge/demo_data` | `journalctl --user-unit dlight-web -f` |
+| `sunflower` | the flower through `web/flower_plus.py` (the team's add-ons: promise and debt from the web page, eating, sulking, talking) around the badge team's demo wrapper `badge/dock/demo/flower_demo.py` (`demo sunny`, `demo dark`, `joy`), data in `~/dlight_badge/demo_data` | `journalctl --user-unit sunflower -f` |
 | `badge-dock` | `badge/dock/badge_dock.py --loop --demo`: dock the badge on its USB cable and its records go to the flower; a badge long-pressed for a demo day acts it out | `journalctl --user-unit badge-dock -f` |
 
 Stop both before running a `tools/*` test or the badge team's `start_demo.sh` (they share the
@@ -101,9 +102,15 @@ suggests; it does not diagnose.
 5. **Night**: walking up after 20:00 gives the summary and one piece of advice, with a
    suggested promise for tomorrow. The knob scrolls back through the week any time.
 
-### Web dashboard
+### Web flower (main page)
 
-Open `http://<the Pi's IP>:8765/` on a phone or laptop on the same Wi-Fi. The flower serves
+Open `http://<the Pi's IP>:8000/`. This is the team's page, copied from their repo into `web/`
+(see `web/README.md` and `web/SOURCE.md`). Its Sunny / Dark / Joy buttons make the real flower
+act through the demo wrapper on :8766.
+
+### Flower's own dashboard (older)
+
+Still served at `http://<the Pi's IP>:8765/` on a phone or laptop on the same Wi-Fi. The flower serves
 it itself (`ui/web/index.html`, no internet needed): the pet, today's minutes vs the promise,
 vitamin D, badge battery and last sync, a replay chart (play it on the flower and the page
 together), and the week. The promise can be set there, or "Ask on the flower" starts the

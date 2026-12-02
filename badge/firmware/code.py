@@ -46,12 +46,14 @@ import supervisor
 import check_console
 import dlight_demo
 import dlight_pet
+import dlight_sim
 import dlight_log
 
 INTERVAL_S = dlight_log.INTERVAL_S  # 60
 SETTLE_S = 0.25  # first reading after a mode/gain switch is stale (measured 11-16)
 STATUS_S = 8  # how long the status screen stays on (each press while it is on: again this long)
 PET_FRAME_S = 0.15  # the little sunflower's animation step
+SYNCED_SHOW_S = 3  # the "Sent!" animation after the flower got the data
 FLIP_AFTER_S = 0.6  # presses this soon after the screen came on do not flip the page (waking press)
 DEMO_SHOW_S = 4  # how long the screen stays on after a demo day is cancelled
 # A button that woke the badge was already down before this program started.
@@ -367,6 +369,99 @@ def _draw_pet():
     return bitmap, progress, bright
 
 
+def _transfer_screen(title, line):
+    """Title, a line, the falling-suns bitmap. Returns (title label, line label, bitmap)
+    or None without displayio text."""
+    import displayio
+    import terminalio
+
+    d = board.DISPLAY
+    d.rotation = WORN_ROTATION
+    try:
+        from adafruit_display_text import label
+    except ImportError:
+        return None
+    root = displayio.Group()
+    t = label.Label(terminalio.FONT, text=title, scale=2, color=0xFFD34D, x=4, y=12)
+    ln = label.Label(terminalio.FONT, text=line, scale=2, color=0xFFFFFF, x=4, y=36)
+    root.append(t)
+    root.append(ln)
+    bitmap = displayio.Bitmap(dlight_pet.W, dlight_pet.H, len(dlight_pet.COLOURS))
+    palette = displayio.Palette(len(dlight_pet.COLOURS))
+    for i, c in enumerate(dlight_pet.COLOURS):
+        palette[i] = c
+    g = displayio.Group(scale=dlight_pet.SCALE, x=0, y=48)
+    g.append(displayio.TileGrid(bitmap, pixel_shader=palette))
+    root.append(g)
+    root.append(label.Label(terminalio.FONT, text="to the flower", scale=2, color=0x9AA0A6, x=4, y=229))
+    d.root_group = root
+    d.brightness = 1.0
+    return t, ln, bitmap
+
+
+def cmd_simdump(args):
+    """SIMDUMP SUNNY|DARK <minutes since midnight>: print a generated day in the DUMP
+    format, with the 'sending' animation on the screen. Stored records are not touched."""
+    try:
+        kind = args[0]
+        now_min = int(args[1])
+        recs, gap = dlight_sim.day(kind, now_min)
+    except (IndexError, ValueError):
+        return "ERR use SIMDUMP SUNNY|DARK <minutes since midnight>"
+    n = len(recs)
+    v, pct = battery()
+    screen = None
+    try:
+        screen = _transfer_screen("Sending", "0/%d" % n)
+    except Exception as e:
+        print("screen error %r" % (e,))
+    print("BEGIN v=%d count=%d first_seq=0 next_seq=%d capacity=%d overwritten=0 interval_s=%d "
+          "als_gain=%d uvs_gain=%d res_bits=%d uvs_per_uvi=%.1f battery_percent=%s battery_v=%s "
+          "resets=- resets_total=0 sim=%s"
+          % (dlight_log.VERSION, n, n + gap, store.capacity, INTERVAL_S, dlight_log.ALS_GAIN,
+             dlight_log.UVS_GAIN, dlight_log.RESOLUTION_BITS, dlight_log.UVS_PER_UVI,
+             "%.1f" % pct if pct is not None else "null", "%.3f" % v if v is not None else "null",
+             kind.lower()))
+    print("seq,als_raw,uvs_raw,flags,lux,uvi")
+    frame = 0
+    for seq, (lux, uvi) in enumerate(recs):
+        als = min(dlight_log.ALS_MAX, int(lux / dlight_log.LUX_PER_COUNT))
+        uvs = int(uvi * dlight_log.UVS_PER_UVI)
+        print("%d,%d,%d,0,%.1f,%.3f" % (seq, als, uvs, dlight_log.lux(als), dlight_log.uvi(uvs)))
+        if screen and seq % 24 == 23:            # a frame every 24 records, about 30 frames a day
+            frame += 1
+            try:
+                screen[1].text = "%d/%d" % (seq + 1, n)
+                dlight_pet.draw_transfer(screen[2], frame, (seq + 1) / n)
+            except Exception:
+                screen = None
+            time.sleep(0.03)
+    print("END count=%d" % n)
+    return "simdump %s count=%d bright=%d" % (kind.lower(), n, dlight_sim.bright_minutes(recs, BRIGHT_LUX))
+
+
+def cmd_synced(args):
+    """SYNCED <records> <minutes>: the bridge says the flower has the data. Suns fall
+    into the cable for a moment, then the screen goes back to rest."""
+    try:
+        recs, mins = int(args[0]), int(args[1])
+    except (IndexError, ValueError):
+        return "ERR use SYNCED <records> <bright minutes>"
+    try:
+        screen = _transfer_screen("Sent!", "%d min sun" % mins)
+        if screen:
+            end = time.monotonic() + SYNCED_SHOW_S
+            frame = 0
+            while time.monotonic() < end:
+                frame += 1
+                dlight_pet.draw_transfer(screen[2], frame, 1.0)
+                time.sleep(PET_FRAME_S)
+    except Exception as e:
+        print("screen error %r" % (e,))
+    rest_screen()
+    return "synced records=%d minutes=%d" % (recs, mins)
+
+
 def _demo_rows():
     """What the screen shows while a demo day waits to be docked."""
     if not demo:
@@ -408,12 +503,26 @@ def _screen_off():
         pass
 
 
+dock_anim = None  # (bitmap, progress, bright) while the docked screen shows the sunflower
+DOCK_REFRESH_S = 30  # the docked sunflower re-reads today's minutes this often
+
+
 def rest_screen():
-    """The screen between presses: DEMO while a demo day is set, otherwise off."""
+    """The screen between presses: DEMO while a demo day is set; on the cable (a host
+    listening) the animated sunflower stays on; otherwise off (battery)."""
+    global dock_anim
+    dock_anim = None
     if demo:
         try:
             _draw(_demo_rows())
             return
+        except Exception as e:
+            print("screen error %r" % (e,))
+    if supervisor.runtime.serial_connected:
+        try:
+            dock_anim = _draw_pet()
+            if dock_anim:
+                return
         except Exception as e:
             print("screen error %r" % (e,))
     _screen_off()
@@ -596,7 +705,8 @@ def cmd_goal(args):
     return "goal=%d today_seq=%d today_bright=%d" % (goal, today_seq, bright_minutes(today_seq) if goal else 0)
 
 
-COMMANDS = {"SCREEN": lambda args: show_status(), "DEMO": cmd_demo, "WATCH": cmd_watch, "GOAL": cmd_goal}
+COMMANDS = {"SCREEN": lambda args: show_status(), "DEMO": cmd_demo, "WATCH": cmd_watch, "GOAL": cmd_goal,
+            "SIMDUMP": cmd_simdump, "SYNCED": cmd_synced}
 
 
 # --------------------------------------------------------------- awake loops
@@ -614,15 +724,31 @@ def sample_if_due():
 
 
 def docked_loop():
-    """Serial terminal open: stay awake, sample on schedule, answer commands."""
-    global last_note
+    """Serial terminal open: stay awake, sample on schedule, answer commands. The
+    screen shows the animated sunflower the whole time (powered by the cable)."""
+    global last_note, dock_anim
     print("D-Light badge logging firmware; commands: STATUS, DUMP, CLEAR YES, SCREEN, DEMO, WATCH ON")
     get_buttons()
     rest_screen()
     next_uv = 0.0
+    frame, next_frame, next_refresh = 0, 0.0, time.monotonic() + DOCK_REFRESH_S
     while supervisor.runtime.serial_connected:
         if demo_expired():
             rest_screen()
+        now = time.monotonic()
+        if dock_anim:  # the docked sunflower keeps moving; its numbers refresh now and then
+            if now >= next_refresh:
+                rest_screen()
+                next_refresh = now + DOCK_REFRESH_S
+            elif now >= next_frame:
+                frame += 1
+                try:
+                    dlight_pet.draw(dock_anim[0], dock_anim[1], frame, dock_anim[2])
+                except Exception as e:
+                    print("screen error %r" % (e,))
+                    _screen_off()
+                    dock_anim = None
+                next_frame = now + PET_FRAME_S
         sample_if_due()
         check_console.poll(store, status_text, battery, COMMANDS)
         down, changed = poll_buttons()
@@ -638,6 +764,7 @@ def docked_loop():
             next_uv = time.monotonic() + dlight_demo.WATCH_PERIOD_S
         time.sleep(0.05)
     _uv_stop()
+    rest_screen()  # off the cable: the screen goes dark again
 
 
 def armed_loop():

@@ -131,3 +131,38 @@ def draw(bitmap, progress, frame, bright_now=False):
         if prev.get(k) != c:
             bitmap[k[0], k[1]] = c
     _last[1] = new
+
+
+def transfer_pixels(frame, progress):
+    """'Sending sunlight': little suns fall toward the USB plug at the bottom of the
+    screen (the badge hangs USB end down, into the flower's cable)."""
+    out = {}
+    # plug at the bottom centre
+    for y in range(29, 34):
+        for x in range(11, 16):
+            out[(x, y)] = LIGHT if y >= 31 else SEED
+    # cable fill: rises with progress
+    for y in range(0, int(round(4 * min(1.0, progress)))):
+        out[(13, 33 - y)] = SUN
+    # falling suns, drifting to the plug
+    for i, x0 in enumerate((4, 9, 17, 22, 13)):
+        y = (frame * 2 + i * 7) % 28
+        x = x0 + (13 - x0) * y / 28.0
+        _disc(out, x, y, 1.3, SUN)
+    return {k: v for k, v in out.items() if 0 <= k[0] < W and 0 <= k[1] < H}
+
+
+def draw_transfer(bitmap, frame, progress):
+    """Paint one 'sending' frame (same change-only drawing as draw())."""
+    new = transfer_pixels(frame, progress)
+    if _last[0] is not bitmap:
+        bitmap.fill(BG)
+        _last[0], _last[1] = bitmap, {}
+    prev = _last[1]
+    for k in prev:
+        if k not in new:
+            bitmap[k[0], k[1]] = BG
+    for k, c in new.items():
+        if prev.get(k) != c:
+            bitmap[k[0], k[1]] = c
+    _last[1] = new

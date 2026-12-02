@@ -1,12 +1,14 @@
 """Tiny HTTP server: badge uploads (see docs/badge_api.md) and the laptop app's API.
 
     GET  /              the web dashboard (ui/web/index.html)
-    POST /api/sync      badge records (the dock bridge); optional battery_percent / battery_v
+    POST /api/sync      badge records (the dock bridge); optional battery_percent / battery_v;
+                        demo + replace_day: a generated day from the badge, replaces the day
     GET  /api/health
     GET  /api/state     mood, today's summary, promise, week, replay progress (laptop app)
     GET  /api/today     today's replay timeline
     POST /api/promise   {"minutes": 30}, or {"ask": true} = the flower asks, knob chooses
     POST /api/replay    play today back on the flower
+    POST /api/act       {"do": "morning" | "home" | "night" | "reset"}: demo controls, any time of day
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
 from . import config as C
-from .logic.exposure import Sample
+from .logic.exposure import Sample, summarize
 from .logic.store import Store
 
 WEB_PAGE = Path(__file__).resolve().parent.parent / "ui" / "web" / "index.html"
@@ -89,6 +91,15 @@ def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict
                                              f"minutes must be {C.PROMISE_MIN_MIN}-{C.PROMISE_MAX_MIN}"})
                 command("promise", minutes)
                 return self._reply(200, {"ok": True, "promise_min": minutes})
+            if self.path == "/api/act" and command:      # demo controls on the web page
+                try:
+                    what = self._body().get("do")
+                except (ValueError, AttributeError) as e:
+                    return self._reply(400, {"ok": False, "error": str(e)})
+                if what not in ("morning", "home", "night", "reset"):
+                    return self._reply(400, {"ok": False, "error": "do must be morning, home, night or reset"})
+                command("act", what)
+                return self._reply(200, {"ok": True, "do": what})
             if self.path == "/api/replay" and command:
                 command("replay")
                 return self._reply(200, {"ok": True})
@@ -100,13 +111,24 @@ def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict
                 samples = parse_payload(body)
             except (ValueError, KeyError, TypeError) as e:
                 return self._reply(400, {"ok": False, "error": str(e)})
+            demo = body.get("demo")
+            if demo and body.get("replace_day"):     # a generated day from the badge (SIMDUMP)
+                for d in sorted({time.strftime("%Y-%m-%d", time.localtime(x.t)) for x in samples}):
+                    store.backup_day(d)              # the real day is kept aside, once
+                    store.clear_day(d)
+                    store.update_day(d, demo=str(demo))
             if command:                              # badge battery etc. for the dashboard
                 info = {k: body[k] for k in ("battery_percent", "battery_v") if body.get(k) is not None}
                 command("badge_info", {**info, "last_sync": time.strftime("%H:%M")})
             added = store.add_samples(samples)
             day = max(added) if added else time.strftime("%Y-%m-%d")
+            day_samples = store.load_samples(day)
+            bright = summarize(day_samples).bright_minutes if day_samples else 0.0
             self._reply(200, {"ok": True, "received": len(samples), "added": sum(added.values()),
-                              "day": day, "day_total": len(store.load_samples(day))})
+                              "day": day, "day_total": len(day_samples), "bright_minutes": bright})
+            if command:                              # the transfer animation (flower + web page)
+                command("transfer", {"records": len(samples), "added": sum(added.values()),
+                                     "bright_minutes": bright, "demo": demo or None})
             if sum(added.values()):
                 on_sync(day)
 

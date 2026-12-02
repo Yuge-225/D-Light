@@ -160,9 +160,9 @@ class Badge:
                     log("badge: " + ln[3:])
                     return ln[3:]
 
-    def dump(self, timeout):
-        """Ask for every record. Returns (dump_lines, dock_time)."""
-        self.send("DUMP")
+    def dump(self, timeout, command="DUMP"):
+        """Ask for every record (or, with SIMDUMP, a generated day). Returns (dump_lines, dock_time)."""
+        self.send(command)
         deadline = time.time() + timeout
         dump = []
         dock_time = None
@@ -303,9 +303,10 @@ def summarise(header, records, timed, left_out, log):
 
 
 # ------------------------------------------------------------------- upload
-def post_samples(url, badge_id, samples, log, extra=None):
+def post_samples(url, badge_id, samples, log, extra=None, replies=None):
     """POST to the sunflower in chunks. Returns the number it said it added.
-    `extra`: more fields for the body (battery), which the sunflower shows on its dashboard."""
+    `extra`: more fields for the body (battery; demo + replace_day for a generated day).
+    `replies`: a list that gets the sunflower's answers (its bright minutes for the day)."""
     added = 0
     for i in range(0, len(samples), CHUNK):
         body = {**(extra or {}), "badge_id": badge_id,
@@ -322,6 +323,8 @@ def post_samples(url, badge_id, samples, log, extra=None):
         if not reply.get("ok"):
             raise DockError("the sunflower refused the upload: %r" % reply)
         log("sunflower: %s" % json.dumps(reply))
+        if replies is not None:
+            replies.append(reply)
         added += int(reply.get("added", 0))
     return added
 
@@ -402,10 +405,46 @@ class UvTrigger:
         return True
 
 
+def tell_synced(badge, records, replies, log):
+    """The flower has the data: the badge plays its 'Sent!' animation (newer firmware)."""
+    mins = int(round(float(replies[-1].get("bright_minutes") or 0))) if replies else 0
+    try:
+        reply = badge.ask("SYNCED %d %d" % (records, mins), "OK synced", timeout=8)
+    except DockError:
+        return
+    if reply and reply.startswith("OK synced"):
+        log("badge: " + reply[3:])
+
+
+def send_generated_day(args, badge, day, log):
+    """Sunny / dark demo day, the cable way: the badge generates the day (SIMDUMP) and sends
+    it over USB like real records; it goes to the sunflower marked as generated and replaces
+    today there. Stored records and the upload memory are not touched. Returns False when the
+    badge's firmware cannot do it (then the flower makes the day itself, as before)."""
+    lt = time.localtime()
+    try:
+        dump, dock_time = badge.dump(args.timeout, "SIMDUMP %s %d" % (day.upper(), lt.tm_hour * 60 + lt.tm_min))
+    except DockError as e:
+        if "unknown command" in str(e):
+            log("this badge firmware cannot send a generated day (older firmware)")
+            return False
+        raise
+    header, records = parse_dump(dump)
+    timed, _ = assign_times(header, records, dock_time, include_old=True)
+    bright = sum(1 for r in timed if r["lux"] >= 1000)
+    log("DEMO: the badge sent a generated %s day over the cable: %d records, %d bright minutes. "
+        "Not measured." % (day, len(timed), bright))
+    replies = []
+    post_samples(args.url, args.badge_id, timed, log, {"demo": day, "replace_day": True}, replies)
+    tell_synced(badge, len(timed), replies, log)
+    return True
+
+
 def act_demo_day(args, badge, day, log):
     """Pass a demo day on to the sunflower, then tell the badge it is done."""
-    log("DEMO: the badge asks for '%s'. This is not sensor data; no record is uploaded." % day)
-    post_demo(args.demo_url, day, log)
+    log("DEMO: the badge asks for '%s'. This is not sensor data; no real record is uploaded." % day)
+    if day == "joy" or not send_generated_day(args, badge, day, log):
+        post_demo(args.demo_url, day, log)
     reply = badge.ask("DEMO DONE", "OK demo=")
     if reply != "OK demo=-":
         log("the badge did not confirm DEMO DONE (%r); its demo day ends by itself after 10 minutes" % reply)
@@ -538,7 +577,8 @@ def sync_once(args, port, log, badge=None):
             extra[k] = float(header.get(k))
         except (TypeError, ValueError):
             pass
-    added = post_samples(args.url, args.badge_id, fresh, log, extra)
+    replies = []
+    added = post_samples(args.url, args.badge_id, fresh, log, extra, replies)
     log("uploaded %d records; the sunflower stored %d new ones" % (len(fresh), added))
     if not args.replay:
         home.mkdir(parents=True, exist_ok=True)
@@ -546,6 +586,8 @@ def sync_once(args, port, log, badge=None):
                                           "at": int(dock_time)}))
         if args.clear:
             badge.clear(log)
+    if badge is not None:                           # after the upload memory is saved
+        tell_synced(badge, len(fresh), replies, log)
 
 
 def dock_session(args, port, log):

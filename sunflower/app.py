@@ -81,6 +81,8 @@ class Sunflower:
         self.replay_state: dict | None = None       # {index, n, clock} while replaying
         self.last_screen = ("D-Light", "Hello! I eat sunlight.")
         self.badge_info: dict = {}                  # battery, last sync (from the bridge's uploads)
+        self.transfer: dict | None = None           # last upload, for the transfer animation (web too)
+        self._transfer_id = 0
         self._card_next = time.monotonic() + C.OLED_CARD_EVERY_S
         self._card_face: str | None = None          # face to go back to after the info card
 
@@ -159,6 +161,41 @@ class Sunflower:
         self.rest_lift = self.head.lift
         self.say(advice.promise_made(minutes, self.badge_docked))
 
+    def do_act(self, what: str):
+        if what == "morning":
+            self.do_morning()
+        elif what == "home":
+            self.do_home()
+        elif what == "night":
+            self.do_night()
+        elif what == "reset":                       # start today's demo again; light data stays
+            if self.store.restore_day(self.today()):
+                print("  [demo] the real day is back (the generated day is gone)")
+            self.store.clear_fields(self.today(), "promise_min", "night_advice", "demo")
+            self.greeted_on = None
+            self.face.show("neutral")
+            self.head.move(pan=0, lift=motions.NEUTRAL_LIFT, duration=0.8)
+            self.rest_lift = self.head.lift
+            self.show_text("D-Light", "Ready for a new day")
+            print("  [demo] today's promise and night summary cleared")
+
+    def drink(self):
+        """Badge data just arrived: the flower 'drinks' it. Head sips, the OLED fills up
+        from 0 to today's minutes (about 3 s), then do_home() reacts as usual."""
+        s = self.today_summary()
+        got = s.bright_minutes if s else 0.0
+        target = float(self.promise_for(self.today()) or C.BRIGHT_TARGET_MIN)
+        demo = (self.transfer or {}).get("demo")
+        self.show_text("Sunlight incoming!", "generated day (demo)" if demo else "from your badge")
+        self.voice.say("Ooh, sunlight is coming in!")
+        self.face.show("surprised")
+        steps = 10
+        for i in range(1, steps + 1):
+            self.face.show_card("happy" if i > steps // 2 else "surprised", got * i / steps, target,
+                                "drinking sun..." if i < steps else "yum!", title="SYNC", sun=i % 2 == 0)
+            self.head.move(pan=0, lift=0.55 + (0.12 if i % 2 else 0.0) + 0.25 * i / steps, duration=0.28)
+        self.face.current = None                    # do_home() draws the mood face
+
     # ---- badge on / off the dock --------------------------------------------------
     def check_badge(self, now: float):
         """Every 2 s: is the badge's USB port there? Taken off during the day = 'have a sunny day'."""
@@ -171,7 +208,10 @@ class Sunflower:
         was, self.badge_docked = self.badge_docked, docked
         if was and not docked:
             print("  [badge] taken off the dock")
-            if datetime.now().hour < C.NIGHT_START_H and self.mode == "idle":
+            # daytime, or the morning was just played (demo controls) and the night has not come yet
+            day = datetime.now().hour < C.NIGHT_START_H or (
+                self.greeted_on == date.today() and "night_advice" not in self.store.get_day(self.today()))
+            if day and self.mode == "idle":
                 self.face.show("happy")
                 self.say(advice.badge_taken(self.promise_for(self.today())))
         elif was is False and docked:
@@ -367,9 +407,18 @@ class Sunflower:
                         print(f"  [sync] new badge data for {val}")
                         if val == self.today():
                             self.mode, self.review_offset = "idle", 0
+                            self.drink()
                             self.do_home()
+                    elif kind == "transfer":          # an upload arrived: the web page animates it too
+                        self._transfer_id += 1
+                        self.transfer = {**val, "id": self._transfer_id, "at": datetime.now().strftime("%H:%M:%S")}
+                        if val.get("demo"):
+                            print(f"  [demo] generated {val['demo']} day from the badge, over the cable. Not measured.")
                     elif kind == "promise":           # from the laptop app
                         self.make_promise(val, "app")
+                    elif kind == "act":               # demo controls (web page), any time of day
+                        self.mode, self.review_offset = "idle", 0
+                        self.do_act(val)
                     elif kind == "badge_info":
                         self.badge_info.update(val)
                     elif kind == "promise_ask":       # from the laptop app: choose on the knob
@@ -486,7 +535,8 @@ class Sunflower:
                 "promise_choosing": self.promise_value if self.mode == "promise" else None,
                 "target_min": s.target_min if s else float(self.promise_for(day) or C.BRIGHT_TARGET_MIN),
                 "vitd_target_iu": C.VITD_TARGET_IU,
-                "badge_docked": self.badge_docked, "badge": self.badge_info,
+                "badge_docked": self.badge_docked, "badge": self.badge_info, "transfer": self.transfer,
+                "demo_day": self.store.get_day(day).get("demo"),
                 "today": s.to_dict() if s else None,
                 "week": week, "replay": self.replay_state}
 
@@ -527,7 +577,8 @@ def main(argv=None):
         try:
             sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)),
                               state=flower.api_state, today=flower.api_today,
-                              command=lambda kind, val=None: flower.events.put((kind, val)))
+                              command=lambda kind, val=None: flower.events.put((kind, val)),
+                              voice=flower.voice)
             print(f"[sync] listening on port {C.SYNC_PORT}")
         except OSError as e:
             print(f"[sync] server not started: {e}")

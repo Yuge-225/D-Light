@@ -282,10 +282,13 @@ class EndToEnd(unittest.TestCase):
         self.dock()
         self.wait_log(flower, "Yum, sunshine!", 15)
         self.wait_log(bridge, "DEMO: the badge asks for 'sunny'", 2)
-        self.wait_for(lambda: badge.screen is None, 5, "the badge to drop the demo day")
-        self.assertIn("[demo] pretend day: sunny. Generated data, not from the badge.", self.text(flower))
-        self.assertIsNone(self.state())  # nothing was uploaded, the upload memory is untouched
-        self.assertNotIn("[sync] new badge data", self.text(flower))
+        self.wait_for(lambda: badge.screen is None or "(pet)" in badge.screen, 5,
+                          "the badge to drop the demo day (docked it shows the sunflower)")
+        # Since Dec 1 the badge generates the day itself and sends it over the cable (SIMDUMP);
+        # it reaches the flower marked as generated. Real records and the upload memory stay put.
+        self.wait_log(bridge, "the badge sent a generated sunny day over the cable", 5)
+        self.assertIn("[demo] generated sunny day from the badge, over the cable. Not measured.", self.text(flower))
+        self.assertIsNone(self.state())  # the upload memory is untouched
 
         # 2. UV torch on the docked badge: joy. Held still, it fires once.
         self.wait_log(bridge, "watching the docked badge for UV light", 5)
@@ -309,7 +312,8 @@ class EndToEnd(unittest.TestCase):
         self.dock()
         self.wait_log(flower, "So hungry...", 15)
         self.assertIn("only 0 min bright light", self.text(flower))
-        self.wait_log(bridge, "sunflower demo:", 5, 3)  # sunny, joy, dark
+        self.wait_log(bridge, "the badge sent a generated dark day over the cable", 5)
+        self.wait_log(bridge, "sunflower demo:", 5, 1)  # joy (sunny and dark now come over the cable)
         self.assertIsNone(self.state())
 
         # 5. A second torch pass after the dark day: joy again.
@@ -329,7 +333,7 @@ class EndToEnd(unittest.TestCase):
         self.dock()
         self.wait_log(bridge, "DEMO: the badge asks for 'joy'", 10)
         self.wait_log(flower, "[demo] joy: the jubilant routine", 12, 3)
-        self.wait_for(lambda: badge.screen is None, 5, "the badge to drop the demo wish")
+        self.wait_for(lambda: badge.screen is None or "(pet)" in badge.screen, 5, "the badge to drop the demo wish")
         self.assertIsNone(self.state())
         time.sleep(7.0)
         self.undock()

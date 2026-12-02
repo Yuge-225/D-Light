@@ -68,10 +68,23 @@ button:disabled { opacity: .5; cursor: default; }
 svg text { fill: var(--muted); font-size: 11px; }
 .chart { width: 100%; height: auto; display: block; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+#xfer { position: fixed; left: 50%; top: 14px; transform: translate(-50%, -140%); transition: transform .45s ease;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.18); z-index: 10; width: min(380px, calc(100vw - 32px)); text-align: center; }
+#xfer.show { transform: translate(-50%, 0); }
+#xfer .t { font-weight: 600; }
+#xfer .d { color: var(--muted); font-size: 13px; min-height: 1.3em; }
+#xfer .demo { color: #b86b00; font-size: 12px; font-weight: 600; letter-spacing: .5px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 </style>
 </head>
 <body>
+<div id="xfer" aria-live="polite">
+  <div class="demo" id="xdemo"></div>
+  <div class="t" id="xtitle">Receiving sunlight…</div>
+  <svg id="xsvg" viewBox="0 0 340 96" width="100%"></svg>
+  <div class="d" id="xline"></div>
+</div>
 <header>
   <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#ffc928"/><circle cx="17" cy="17" r="8" fill="#6b4a1f"/></svg>
   <div><h1>D-Light</h1><div class="sub">your sunflower's dashboard</div></div>
@@ -125,6 +138,18 @@ svg text { fill: var(--muted); font-size: 11px; }
         </div>
       </div>
     </div>
+
+    <details class="card" id="democard">
+      <summary style="cursor:pointer;font-weight:600">Demo controls</summary>
+      <p class="note">Play any part of the day now, whatever the time. The light data is never changed.</p>
+      <div class="actions">
+        <button data-act="morning">☀️ Start morning</button>
+        <button data-act="home">🌻 Reaction to today</button>
+        <button data-act="night">🌙 Night summary</button>
+        <button data-act="reset">↺ Reset today</button>
+      </div>
+      <div class="note" id="anote"></div>
+    </details>
 
     <div class="card">
       <h2>Replay today</h2>
@@ -204,7 +229,7 @@ function render() {
   drawPet(liftFor(t.state, t.score || 0), t.state, FACE[t.state] || "neutral", night);
   const s = state.screen || {};
   $("says").textContent = (s.title || "") + (s.body ? "\n" + s.body.replace(/\n/g, " · ") : "");
-  $("day").textContent = "· " + state.day;
+  $("day").textContent = "· " + state.day + (state.demo_day ? ` · generated ${state.demo_day} day (demo)` : "");
   const mins = t.bright_minutes ?? null;
   $("mins").textContent = mins === null ? "–" : Math.round(mins);
   $("target").textContent = Math.round(target);
@@ -318,13 +343,66 @@ $("ask").onclick = async () => {
   try { await api("/api/promise", {ask: true}); $("pnote").textContent = "The flower is asking now: turn its knob, then press."; }
   catch (e) { $("pnote").textContent = "Could not ask: " + e.message; }
 };
+const ACT_SAY = {morning: "The flower greets you, reads the weather and asks for a promise: turn its knob, then press.",
+  home: "The flower reacts to today against the promise.", night: "The flower sums up the day and suggests tomorrow's promise.",
+  reset: "Today's promise and summary cleared. Start with the morning."};
+document.querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+  try { await api("/api/act", {do: b.dataset.act}); $("anote").textContent = ACT_SAY[b.dataset.act]; setTimeout(poll, 1500); }
+  catch (e) { $("anote").textContent = "Could not send: " + e.message; }
+});
 $("replay").onclick = () => replay(true);
 $("replayhere").onclick = () => replay(false);
+
+/* ---------- transfer animation: badge -> cable -> flower ---------- */
+let lastTransfer = null;
+function badgeIcon(svg) {
+  el("rect", {x: 14, y: 22, width: 40, height: 62, rx: 8, fill: "#2d2a22"}, svg);
+  el("rect", {x: 19, y: 28, width: 30, height: 40, rx: 3, fill: "#3a4a2a"}, svg);
+  el("circle", {cx: 34, cy: 46, r: 7, fill: "#ffc928"}, svg); el("circle", {cx: 34, cy: 46, r: 3.5, fill: "#6b4a1f"}, svg);
+  const t = el("text", {x: 34, y: 95, "text-anchor": "middle"}, svg); t.textContent = "badge";
+}
+function flowerIcon(svg, grow) {
+  const top = 40 - 14 * grow;
+  el("rect", {x: 282, y: 70, width: 40, height: 16, rx: 3, fill: "#3b8fd1"}, svg);
+  el("line", {x1: 302, y1: 70, x2: 302, y2: top, stroke: "#4f9a2c", "stroke-width": 4}, svg);
+  el("circle", {cx: 302, cy: top, r: 13 + 3 * grow, fill: "#ffc928"}, svg);
+  el("circle", {cx: 302, cy: top, r: 6 + 1.5 * grow, fill: "#6b4a1f"}, svg);
+  const t = el("text", {x: 302, y: 95, "text-anchor": "middle"}, svg); t.textContent = "flower";
+}
+function playTransfer(tr) {
+  const box = $("xfer"), svg = $("xsvg");
+  $("xdemo").textContent = tr.demo ? `GENERATED ${String(tr.demo).toUpperCase()} DAY · DEMO, NOT MEASURED` : "";
+  $("xtitle").textContent = tr.demo ? "The badge sends a pretend day…" : "Receiving sunlight from your badge…";
+  box.classList.add("show");
+  const N = tr.records || 0, mins = Math.round(tr.bright_minutes || 0), T = 2600, t0 = performance.now();
+  const path = "M 56 52 C 120 10, 220 10, 286 44";
+  function frame(now) {
+    const k = Math.min(1, (now - t0) / T);
+    svg.innerHTML = "";
+    el("path", {d: path, fill: "none", stroke: "var(--line)", "stroke-width": 4, "stroke-dasharray": "2 7", "stroke-linecap": "round"}, svg);
+    badgeIcon(svg); flowerIcon(svg, k);
+    const p = svg.querySelector("path"), L = p.getTotalLength();
+    for (let i = 0; i < 9; i++) {                       // suns travelling along the cable
+      const u = ((now - t0) / 900 + i / 9) % 1;
+      if (k >= 1 && u > .9) continue;
+      const pt = p.getPointAtLength(u * L);
+      el("circle", {cx: pt.x, cy: pt.y, r: 4.5, fill: "#ff9d1c", opacity: k < 1 ? 1 : 1 - u}, svg);
+    }
+    $("xline").textContent = k < 1 ? `${Math.round(N * k)} / ${N} records · ${Math.round(mins * k)} min of bright light`
+                                   : `✓ ${N} records · ${mins} min of bright light today`;
+    if (k < 1) requestAnimationFrame(frame);
+    else setTimeout(() => box.classList.remove("show"), 2200);
+  }
+  requestAnimationFrame(frame);
+}
 
 /* ---------- polling ---------- */
 async function poll() {
   try {
     state = await api("/api/state");
+    const tr = state.transfer;
+    if (tr && lastTransfer !== null && tr.id !== lastTransfer) { playTransfer(tr); loadToday(); }
+    lastTransfer = tr ? tr.id : 0;
     $("conn").className = "on"; $("conn-text").textContent = "flower online · " + state.time;
     render();
   } catch (e) { $("conn").className = ""; $("conn-text").textContent = "flower offline"; }
