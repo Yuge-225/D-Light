@@ -78,7 +78,16 @@ FOOT2_T = 8
 COLLAR_GAP = 0.4         # foot <-> collar, radial
 COLLAR_R_IN = FOOT2_R + COLLAR_GAP
 COLLAR_R_OUT = COLLAR_R_IN + 2.6
-COLLAR_TOP = BASE_PLATE_T + HORN_TOP_ABOVE_PLATE + FOOT2_T - 1.5   # foot top stays 1.5 mm above
+# collar reaches 0.5 mm past the foot top: still fits if the horn is up to ~3 mm higher than estimated
+# (the ribs stop 1.4 mm inside the collar, so the foot may sink below the collar top)
+COLLAR_TOP = BASE_PLATE_T + HORN_TOP_ABOVE_PLATE + FOOT2_T + 0.5
+# stem_v2 foot <-> bottom horn: screwed, not glued (2026-12-01). Horn lies on the diagonals (between
+# the ribs); a slot over each arm lets a screw go down from the top into whichever horn hole is under it.
+HORN2_ANGLE = 45
+SCREW_SLOT_W = 2.4       # screw shank (M2 / servo tab screw)
+SCREW_HEAD_W = 5.0       # counterbore for the screw head
+SCREW_SLOT_R = (11.0, 15.5)      # along the arm, from the axis (post corner is at 10.6 on the diagonal)
+SCREW_GRIP = 2.0         # plastic left between the counterbore floor and the horn
 TIE_X = 11.5             # zip ties run along Y at x = +/-11.5
 TIE_W = 4.5              # slot width (fits ties up to ~4 mm)
 TIE_Y_IN, TIE_Y_OUT = 28.2, 31.2   # slot just past the centre plate edge, over the floor opening
@@ -137,7 +146,15 @@ def stem_v2():
     part += Cylinder(FOOT2_R, FOOT2_T, align=CEN)
     for r in _ribs(FOOT2_T, FOOT2_R - STEM_W / 2 - 1):
         part += r
-    part -= horn_recess(0, HORN_T + FIT, open_up=False)
+    part -= Rot(0, 0, HORN2_ANGLE) * horn_recess(0, HORN_T + FIT, open_up=False)
+    # screw slots: shank slot through the foot, head counterbore from the top
+    r0, r1 = SCREW_SLOT_R
+    floor = HORN_T + FIT + SCREW_GRIP
+    for a in (HORN2_ANGLE, HORN2_ANGLE + 180):
+        part -= Rot(0, 0, a) * box(r0, -SCREW_SLOT_W / 2, -1, r1 - r0, SCREW_SLOT_W, FOOT2_T + 2)
+        part -= Rot(0, 0, a) * box(10.7, -SCREW_HEAD_W / 2, floor, r1 + 1.3 - 10.7, SCREW_HEAD_W, 40)
+    print(f"  horn screws: {SCREW_GRIP + HORN_T:.0f}-{SCREW_GRIP + HORN_T + 2:.0f} mm long "
+          f"(counterbore floor {floor:.1f} mm above the foot underside)")
     # where the flower face ends up, in pot coordinates (z = 0 on the pot floor)
     head_z = POT_FLOOR_T + BASE_PLATE_T + HORN_TOP_ABOVE_PLATE + shaft_z
     print(f"  face centre {head_z:.0f} mm above the pot floor; lowest petal "

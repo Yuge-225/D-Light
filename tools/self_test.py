@@ -49,7 +49,7 @@ def oled_text(line1: str, line2: str = "", with_face: str | None = None):
     """Two lines of text on the OLED (optionally a small face on the left)."""
     print(f"  [oled] {line1} | {line2}")
     face.current = None                          # so the next face.show() redraws
-    if args.sim:
+    if face.sim:                                 # --sim, or the OLED is not connected
         return
     from PIL import Image, ImageDraw
     img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
@@ -60,8 +60,7 @@ def oled_text(line1: str, line2: str = "", with_face: str | None = None):
         x = 48
     d.text((x, 2), line1, fill=1)
     d.text((x, 18), line2, fill=1)
-    face.oled.image(img)
-    face.oled.show()
+    face._push(img)
 
 
 # The knob is read all the time (also while talking), so a turn or press made

@@ -1,7 +1,7 @@
 # D-Light: sunflower
 
-The desk sunflower (Raspberry Pi 5). The badge is built separately; until it is
-ready the flower runs on simulated days of sunlight data.
+The desk sunflower (Raspberry Pi 5) and, in [`badge/`](badge/), the wearable badge
+that measures the day's light (built by the badge team, copied from their branch).
 
 ## Run
 
@@ -11,9 +11,24 @@ python3 -m sunflower.app              # on the Pi
 python3 -m pytest -q tests            # tests (no hardware needed)
 ```
 
-Type commands while it runs: `m` morning, `h winter|short|cloudy|sunny|beach`
+Type commands while it runs: `m` morning (+ promise), `promise 40`, `t` replay today, `h winter|short|cloudy|sunny|beach`
 (pretend the badge synced that kind of day), `n` night advice, `[` / `]` scrub back / forward through the week (the knob), `r` hear about that day,
 `p` toggle a simulated person (tracking), `w` fill a demo week, `s` status, `q` quit.
+
+### Start at every boot (Pi)
+
+`bash deploy/install_service.sh` (once, on the Pi) installs two user services:
+
+| Service | Runs | Logs |
+|---|---|---|
+| `sunflower` | the flower through the badge team's demo wrapper `badge/dock/demo/flower_demo.py` (our app unchanged + `demo sunny`, `demo dark`, `joy`), data in `~/dlight_badge/demo_data` | `journalctl --user-unit sunflower -f` |
+| `badge-dock` | `badge/dock/badge_dock.py --loop --demo`: dock the badge on its USB cable and its records go to the flower; a badge long-pressed for a demo day acts it out | `journalctl --user-unit badge-dock -f` |
+
+Stop both before running a `tools/*` test or the badge team's `start_demo.sh` (they share the
+I2C devices, the servos and port 8765): `systemctl --user stop badge-dock sunflower`, and
+`systemctl --user start sunflower badge-dock` afterwards.
+If the OLED is unplugged the flower keeps running and logs its faces; plug it back in
+and restart the service.
 
 ## Hardware
 
@@ -22,7 +37,7 @@ Type commands while it runs: `m` morning, `h winter|short|cloudy|sunny|beach`
 | 2 servos, pan-tilt (MG90S) | Servo pHAT ch 0 = pan, ch 1 = tilt; servo power from the pHAT USB-C | `sunflower/hw/servos.py`, `sunflower/motions.py` |
 | 3× VCNL4040 (left/center/right) | Qwiic mux 0x70, channels 3/6/7 | `sunflower/hw/proximity.py`, `sunflower/tracker.py` |
 | Rotary encoder (week review) | mux channel 5, 0x36 (Adafruit seesaw 4991) | `sunflower/hw/knob.py` |
-| OLED 128×32 face + week bars | mux channel 2, 0x3C | `sunflower/hw/face.py` |
+| OLED 128×32 face + week bars | mux channel 1, 0x3C | `sunflower/hw/face.py` |
 | Mini PiTFT 240×135 + buttons A/B | SPI, GPIO 23/24 (not attached yet: header is used by the pHAT) | `sunflower/hw/screen.py` |
 | USB speaker (UACDemoV1.0) | any USB port; Piper voice `en_US-hfc_female-medium`, volume 50% (`espeak-ng` as fallback) | `sunflower/hw/voice.py` |
 
@@ -71,8 +86,53 @@ A UV dose ≥ 2 SED triggers the sunscreen reminder. Five low-sun days in a
 week trigger "ask a doctor to check vitamin D". The flower only estimates and
 suggests; it does not diagnose.
 
+## A day with D-Light
+
+1. **Morning**, badge on the dock: walk up to the flower. It reads the weather, then asks for
+   today's **sun promise**: turn the knob (5 min a click), press to promise (or set it in the
+   laptop app). It reminds you to take the badge; taking it off the dock = "have a sunny day!".
+2. **Back at the desk**: dock the badge. Its records go to the flower within seconds.
+3. **Four ways to see the day**, all measured against the promise: the flower's **movement**
+   (head up / droop), its **face** on the OLED, its **voice** ("You promised 40 minutes and got
+   41. Promise kept!"), and the **laptop app**, a Tamagotchi-style window.
+4. **Replay today**: press the knob (or B in the app). The head sweeps across like the sun and
+   rises with the light, the OLED shows the clock and the minutes filling up; the app plays
+   the same timeline.
+5. **Night**: walking up after 20:00 gives the summary and one piece of advice, with a
+   suggested promise for tomorrow. The knob scrolls back through the week any time.
+
+### Web dashboard
+
+Open `http://<the Pi's IP>:8765/` on a phone or laptop on the same Wi-Fi. The flower serves
+it itself (`ui/web/index.html`, no internet needed): the pet, today's minutes vs the promise,
+vitamin D, badge battery and last sync, a replay chart (play it on the flower and the page
+together), and the week. The promise can be set there, or "Ask on the flower" starts the
+knob question. Anyone on the network can open it; there is no login.
+
+The **OLED** shows a "Today 41/40m · promise kept!" card for 4 s every 20 s, between faces.
+The **badge**: a short press on D1 or D2 shows `today/goal 12/35`. The bridge sends it
+the promise (`GOAL <minutes> <minutes since midnight>`) on every dock and when the promise
+changes while it is docked. Needs the badge firmware from `badge/firmware/` (Dec 1 or later).
+
+### Laptop app
+
+```bash
+python3 ui/dlight_app.py --host <the Pi's IP>     # remembered after the first time
+```
+
+Standard library only (tkinter). Buttons: **A** promise, **B** replay today, **C** week.
+It reads `GET /api/state` and `/api/today` and sends `POST /api/promise` / `/api/replay`
+to the flower on port 8765. Same Wi-Fi as the Pi.
+
+![laptop app: pet, week, replay](docs/app_preview.png)
+
 ## Badge interface
 
-When the badge is ready it POSTs to the Pi at `:8765/api/sync`: see
-[docs/badge_api.md](docs/badge_api.md). `tools/fake_badge.py` sends a fake day the
-same way.
+The badge (ESP32-S3, CircuitPython, [`badge/firmware/`](badge/firmware/)) logs light and UV
+once a minute. Docked on the Pi's USB, the bridge [`badge/dock/badge_dock.py`](badge/dock/badge_dock.py)
+reads it over serial and POSTs the records to `:8765/api/sync` (see
+[docs/badge_api.md](docs/badge_api.md)). `tools/fake_badge.py` sends a fake day the same way.
+
+Demo for visitors ([badge/dock/demo/DEMO.md](badge/dock/demo/DEMO.md)): hold **D1** until the
+badge shows `DEMO SUNNY` (or **D2** for `DEMO DARK`), then dock it: the flower acts out that day.
+These are generated days, not measured ones.

@@ -81,6 +81,43 @@ def draw_review(draw, w: int, h: int, face: str, label: str, minutes: float | No
             draw.rectangle((bx, top - 1, bx + bw - 1, base), outline=1)
 
 
+def draw_progress(draw, x: int, y: int, w: int, h: int, frac: float):
+    draw.rectangle((x, y, x + w - 1, y + h - 1), outline=1)
+    fill = round((w - 2) * max(0.0, min(1.0, frac)))
+    if fill > 0:
+        draw.rectangle((x + 1, y + 1, x + fill, y + h - 2), fill=1)
+
+
+def draw_promise(draw, w: int, h: int, minutes: int):
+    """Morning: small happy face | 'PROMISE' + big minutes."""
+    fw = 34
+    draw_face(draw, fw, h, "happy")
+    draw.line((fw + 1, 2, fw + 1, h - 3), fill=1)
+    x = fw + 5
+    draw.text((x, -1), "SUN PROMISE", fill=1)
+    draw.text((x, 10), f"< {minutes:3d} min >", fill=1)
+    draw.text((x, 20), "press=promise", fill=1)
+
+
+def draw_replay(draw, w: int, h: int, face: str, clock: str, total_min: float, target_min: float,
+                outside: bool, footer: str = "replay today"):
+    """Replay today: small face | clock (+ sun when outside) / progress bar toward the promise."""
+    fw = 34
+    draw_face(draw, fw, h, face)
+    draw.line((fw + 1, 2, fw + 1, h - 3), fill=1)
+    x = fw + 5
+    draw.text((x, -1), clock, fill=1)
+    if outside:                                   # little sun next to the clock
+        cx, cy = x + 40, 3
+        draw.ellipse((cx - 2, cy - 2, cx + 2, cy + 2), fill=1)
+        for dx, dy in ((-4, 0), (4, 0), (0, -4), (0, 4)):
+            draw.point((cx + dx, cy + dy), fill=1)
+    m = f"{total_min:.0f}/{target_min:.0f}m"
+    draw.text((w - 6 * len(m) - 1, -1), m, fill=1)
+    draw_progress(draw, x, 11, w - x - 1, 8, total_min / max(1.0, target_min))
+    draw.text((x, 20), footer[:14], fill=1)
+
+
 class Face:
     def __init__(self, sim: bool = False):
         self.sim = sim
@@ -92,8 +129,20 @@ class Face:
             if C.OLED_MUX_CHANNEL is not None:
                 import adafruit_tca9548a
                 bus = adafruit_tca9548a.TCA9548A(bus, address=C.MUX_ADDRESS)[C.OLED_MUX_CHANNEL]
-            self.oled = adafruit_ssd1306.SSD1306_I2C(
-                C.OLED_WIDTH, C.OLED_HEIGHT, bus, addr=C.OLED_ADDRESS)
+            try:
+                self.oled = adafruit_ssd1306.SSD1306_I2C(
+                    C.OLED_WIDTH, C.OLED_HEIGHT, bus, addr=C.OLED_ADDRESS)
+            except OSError as e:                 # unplugged: keep the flower running, print faces instead
+                print(f"  [face] OLED not found on mux ch {C.OLED_MUX_CHANNEL} ({e}); faces go to the log")
+                self.sim = True
+
+    def _push(self, img):
+        try:
+            self.oled.image(img)
+            self.oled.show()
+        except OSError as e:                     # cable came loose while running
+            print(f"  [face] OLED write failed ({e}); faces go to the log from now on")
+            self.sim = True
 
     def show(self, face: str):
         if face == self.current:
@@ -105,8 +154,7 @@ class Face:
         from PIL import Image, ImageDraw
         img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
         draw_face(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face)
-        self.oled.image(img)
-        self.oled.show()
+        self._push(img)
 
     def show_review(self, face: str, label: str, minutes, scores: list, selected: int):
         self.current = f"review:{face}"           # differs from any face, so show() redraws
@@ -119,5 +167,38 @@ class Face:
         from PIL import Image, ImageDraw
         img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
         draw_review(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face, label, minutes, scores, selected)
-        self.oled.image(img)
-        self.oled.show()
+        self._push(img)
+
+    def show_promise(self, minutes: int):
+        self.current = "promise"
+        if self.sim:
+            print(f"  [oled] SUN PROMISE  < {minutes} min >  press = promise")
+            return
+        from PIL import Image, ImageDraw
+        img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
+        draw_promise(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, minutes)
+        self._push(img)
+
+    def show_card(self, face: str, total_min: float, target_min: float, footer: str):
+        """Idle info card: today's bright minutes toward the promise."""
+        self.current = "card"
+        if self.sim:
+            print(f"  [oled] {face:8s} Today {total_min:.0f}/{target_min:.0f}m  {footer}")
+            return
+        from PIL import Image, ImageDraw
+        img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
+        draw_replay(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face, "Today", total_min, target_min,
+                    False, footer)
+        self._push(img)
+
+    def show_replay(self, face: str, clock: str, total_min: float, target_min: float, outside: bool):
+        self.current = "replay"
+        if self.sim:
+            n = round(10 * min(1.0, total_min / max(1.0, target_min)))
+            print(f"  [oled] {face:8s} {clock} {'sun' if outside else '   '} "
+                  f"[{'#' * n}{'.' * (10 - n)}] {total_min:.0f}/{target_min:.0f}m")
+            return
+        from PIL import Image, ImageDraw
+        img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
+        draw_replay(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face, clock, total_min, target_min, outside)
+        self._push(img)

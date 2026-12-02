@@ -6,7 +6,7 @@
 
 D-Light is a two-part system that helps a person get enough daylight in winter:
 
-* **The badge** (built by teammates) is worn during the day and measures light
+* **The badge** (built by teammates, code in `badge/`) is worn during the day and measures light
   (lux) and UV once a minute.
 * **The sunflower** (this repo) sits on the desk. It receives the badge's data,
   works out how much bright light and vitamin-D-making UV the person got, and
@@ -48,9 +48,9 @@ Scoring (`sunflower/logic/exposure.py`): bright minutes (lux ≥ 1000, target
 | 2× MG90S servo: pan (bottom) + lift (top) | pHAT ch 0 = pan, ch 1 = lift | `servos.py`, `motions.py` |
 | SparkFun Qwiic mux TCA9548A (0x70) | pHAT Qwiic → mux **Main** | |
 | 3× VCNL4040 proximity (0x60) | mux ch **3** = left, **6** = center, **7** = right | `hw/proximity.py`, `tracker.py` |
-| OLED 128×32 SSD1306 (0x3C) | mux ch **2** | `hw/face.py` |
+| OLED 128×32 SSD1306 (0x3C) | mux ch **1** | `hw/face.py` |
 | Adafruit I2C rotary encoder 4991 (seesaw, 0x36) | mux ch **5** | `hw/knob.py` |
-| USB speaker (UACDemoV1.0) | any USB port; Piper voice, volume 50 % | `hw/voice.py` |
+| USB speaker (UACDemoV1.0) | any USB port; Piper voice, volume 80 % | `hw/voice.py` |
 | Mini PiTFT 240×135 | not attached (header is taken by the pHAT) | `hw/screen.py` |
 
 All channels and addresses live in `sunflower/config.py`.
@@ -90,11 +90,13 @@ Run on a laptop: `python3 -m sunflower.app --sim`. Run on the Pi:
 
 | Date | Test | Result |
 |---|---|---|
-| ongoing | `pytest tests` (scoring, advice, tracker, store, review logic) | 18 / 18 pass |
+| ongoing | `pytest tests` (scoring, advice, tracker, store, review logic, promise, replay, app API) | 25 / 25 pass |
 | 2026-11-18 | Bring-up of each part with its `tools/*_test.py` | all parts work; fixed Pi power (own supply) and OLED-on-Main bus problem; tuned VCNL4040 threshold (15 counts, sensitive mode) |
 | 2026-11-19 | Integration run 1: reboot, power (`throttled=0x0`), I2C scan of every mux channel, speaker, full app with demo week | all devices found, morning greeting spoken and shown |
 | 2026-11-21 | Rewired the mux (left 3, center 6, right 7, OLED 2, knob 5); I2C scan + `knob_test`, `prox_test`, `oled_test` | all found; knob turns both ways and presses; each sensor rises from ~1 to 20–190 with a hand in front; all 7 faces drawn |
 | 2026-11-21 | Integration run 2: guided `tools/self_test.py` (the flower talks you through 8 steps, no laptop) | speaker, left / center / right sensor, hand tracking, lift/droop **pass**. OLED and knob were marked fail only because the first version of the script ignored presses/turns made while the flower was talking; fixed, re-run stopped early by us as the parts had already passed on their own |
+| 2026-12-01 | Boot service (`deploy/`), reboot test; OLED not found on any channel, even with a known-good cable: replaced the OLED, now on mux ch 1 | app starts by itself after reboot; all devices found after the swap |
+| 2026-12-01 | Real badge through the boot-time bridge (493 records, 45 min bright light); new day flow (promise, replay, laptop app) in sim + on the Pi API; 25/25 tests, badge team's 12 + 25 pass | flower reacted to real data; demo long press needs a charged badge; bridge now waits for the flower at boot |
 
 Notes from testing:
 
@@ -111,9 +113,9 @@ Notes from testing:
 | Stem v1 (23 cm, square foot glued to horn) | printed; **wobbles**: all side load on the servo shaft |
 | Flower face `head_v1` (OLED window, horn slot) | designed, sliced for PLA on the X1C |
 | **base_v2** (new bottom mount) | designed, not printed. Lips lock it onto the pot floor's centre plate, 2 zip ties hold it down (no drilling), a collar surrounds the servo |
-| **stem_v2** (13 cm, round foot Ø52 that turns inside the collar) | designed, not printed. Collar takes the side load, the servo only turns. Lowest petal ~12 mm above the pot rim |
+| **stem_v2** (13 cm, round foot Ø52 that turns inside the collar) | designed, not printed. Collar takes the side load, the servo only turns. Bottom horn is **screwed** to the foot (2 counterbored slots over the horn arms, 4–6 mm screws), not glued (hot glue let go). Lowest petal ~12 mm above the pot rim. Print in green |
 
-Pictures: `cad/preview/v2_exploded.png`, `v2_section.png`, `base_v2.png`.
+Pictures: `cad/preview/v2_exploded.png`, `stem_v2_foot.png`, `v2_section.png`, `base_v2.png`.
 
 ## Next steps
 
@@ -125,5 +127,5 @@ Pictures: `cad/preview/v2_exploded.png`, `v2_section.png`, `base_v2.png`.
 3. Extension lead for the top servo; route it down the back of the stem with a
    slack loop at the bottom for the pan movement.
 4. Re-run `tools/self_test.py` on the assembled flower.
-5. Badge: connect the real badge to `/api/sync` (see `docs/badge_api.md`).
+5. Badge: merged (`badge/`), bridge runs at boot. Still to try on the hardware: a long press + dock with the boot services, the two-button `joy` (not flashed yet), a UV torch (threshold is a guess). See `badge/dock/demo/DEMO.md`.
 6. Calibration print results (FIT / PRESS) into `cad/params.py`.

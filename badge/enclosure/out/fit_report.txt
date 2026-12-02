@@ -1,0 +1,79 @@
+outer size 71.90 x 50.11 x 15.55 mm (L x W x T), plus the 10 mm slot tab
+body 9.63 cm3, plain lid 7.37 cm3, flower lid 9.22 cm3, plain loose lid 7.37 cm3
+
+Fit check (manifold3d boolean intersection + minimum gap)
+
+part                               vs      overlap mm3  min gap mm  note
+Feather (board + components)       body         0.0000       0.000  intended contact (support / retention)
+Feather (board + components)       plain       -0.0000       0.000  intended contact (support / retention)
+Feather (board + components)       flower      -0.0000       0.000  intended contact (support / retention)
+Feather (board + components)       plain loose      -0.0000       0.000  intended contact (support / retention)
+magnetic tip                       body         0.0000       0.363  
+magnetic tip                       plain        0.0000       1.330  
+magnetic tip                       flower       0.0000       1.330  
+magnetic tip                       plain loose       0.0000       1.330  
+Feather STEMMA plug + cable        body         0.0000       5.000  
+Feather STEMMA plug + cable        plain        0.0000       2.480  
+Feather STEMMA plug + cable        flower       0.0000       2.480  
+Feather STEMMA plug + cable        plain loose       0.0000       2.480  
+battery JST-PH plug                body         0.0000       3.770  
+battery JST-PH plug                plain        0.0000       2.280  
+battery JST-PH plug                flower       0.0000       2.280  
+battery JST-PH plug                plain loose       0.0000       2.280  
+LTR390 breakout                    body         0.0000       0.000  intended contact (support / retention)
+LTR390 breakout                    plain        0.0000       3.615  
+LTR390 breakout                    flower       0.0000       3.615  
+LTR390 breakout                    plain loose       0.0000       3.615  
+QT plug at LTR390                  body         0.0000       0.300  
+QT plug at LTR390                  plain        0.0000       5.000  
+QT plug at LTR390                  flower       0.0000       5.000  
+QT plug at LTR390                  plain loose       0.0000       5.000  
+battery (+ lead allowance)         body         0.0000       0.700  
+battery (+ lead allowance)         plain        0.0000       0.500  
+battery (+ lead allowance)         flower       0.0000       0.500  
+battery (+ lead allowance)         plain loose       0.0000       0.400  
+QT cable corridor                  body         0.0000       0.300  
+QT cable corridor                  plain        0.0000       0.980  
+QT cable corridor                  flower       0.0000       0.980  
+QT cable corridor                  plain loose       0.0000       0.980  
+QT cable slack zone                body         0.0000       0.350  
+QT cable slack zone                plain        0.0000       0.300  
+QT cable slack zone                flower       0.0000       0.300  
+QT cable slack zone                plain loose       0.0000       0.300  
+M2 screw (top, -Y side)            plain        0.0000              passes the countersunk hole
+M2 screw (top, -Y side)            flower       0.0000              passes the countersunk hole
+M2 screw (top, -Y side)            plain loose       0.0000              passes the countersunk hole
+M2 screw (top, -Y side)            parts                     1.370  nearest part
+M2 screw (top, +Y side)            plain        0.0000              passes the countersunk hole
+M2 screw (top, +Y side)            flower       0.0000              passes the countersunk hole
+M2 screw (top, +Y side)            plain loose       0.0000              passes the countersunk hole
+M2 screw (top, +Y side)            parts                     1.511  nearest part
+
+battery (+ lead allowance) vs LTR390 breakout: overlap 0.0000 mm3, min gap 0.300 mm
+battery (+ lead allowance) vs Feather (board + components): overlap 0.0000 mm3, min gap 2.682 mm
+QT plug at LTR390 vs Feather (board + components): overlap 0.0000 mm3, min gap 5.000 mm
+battery JST-PH plug vs battery (+ lead allowance): overlap 0.0000 mm3, min gap 0.500 mm
+battery JST-PH plug vs LTR390 breakout: overlap 0.0000 mm3, min gap 5.000 mm
+QT cable corridor vs battery (+ lead allowance): overlap 0.0000 mm3, min gap 0.300 mm
+QT cable corridor vs LTR390 breakout: overlap 0.0000 mm3, min gap 3.030 mm
+QT cable corridor vs battery JST-PH plug: overlap 0.0000 mm3, min gap 1.470 mm
+QT cable slack zone vs magnetic tip: overlap 0.0000 mm3, min gap 5.000 mm
+QT cable slack zone vs battery JST-PH plug: overlap 0.0000 mm3, min gap 0.340 mm
+QT cable slack zone vs Feather (board + components): overlap 0.0000 mm3, min gap 0.700 mm
+QT cable slack zone vs battery (+ lead allowance): overlap 0.0000 mm3, min gap 5.000 mm
+plain lid vs body: overlap 0.0000 mm3 (hooks sit in their windows); plate rests on the rim; lip / arm to wall gap 0.150 mm (set 0.15)
+flower lid vs body: overlap 0.0000 mm3 (hooks sit in their windows); plate rests on the rim; lip / arm to wall gap 0.150 mm (set 0.15)
+plain loose lid vs body: overlap -0.0000 mm3 (hooks sit in their windows); plate rests on the rim; lip / arm to wall gap 0.250 mm (set 0.25)
+latches (plain lid, flower lid): hook 0.6 mm into a 1.6 mm wall window, arm 8.0 x 6.0 x 1.0 mm, 0.75 mm deflection while snapping in, bending strain 1.8 % (PLA yields at about 2-3 %)
+latches (plain loose lid): hook 0.6 mm into a 1.6 mm wall window, arm 8.0 x 6.0 x 1.0 mm, 0.85 mm deflection while snapping in, bending strain 2.0 % (PLA yields at about 2-3 %)
+screws: 2 x M2 x 8 countersunk at the top end, 6.4 mm of thread in each boss
+slot: 15.0 x 3.5 mm, 3.5 mm beyond the top end of the body; tab 3.0 mm thick with 3.0 mm of material outside the slot; nearest front feature (sensor hole edge) 9.1 mm below the top end
+with plain lid: about 37 g (PLA 100 %), centre of mass 41.5 mm above the USB-C end and 8.1 mm behind the front face; slot 77.2 mm above the end
+with flower lid: about 40 g (PLA 100 %), centre of mass 42.1 mm above the USB-C end and 8.5 mm behind the front face; slot 77.2 mm above the end
+with plain loose lid: about 37 g (PLA 100 %), centre of mass 41.5 mm above the USB-C end and 8.1 mm behind the front face; slot 77.2 mm above the end
+flexure nub to button top at rest: 0.10 mm; tab 0.8 mm thick, 10.4 mm long
+sensor chip top 4.20 mm below the front face; hole 7.2 mm at the inner face, 11.0 mm at the outer face; no shading up to 50 deg from the normal for the photodiode area (r = 0.5 mm)
+magnetic tip face vs end face: -1.00 mm (+ = proud, - = recessed); end opening 13.1 x 8.1 for a 12 x 7 head
+QT cable: direct route ~37 mm; a 100 mm cable leaves ~63 mm of slack, looped in the zone 22 x 21 x 9 mm beside the shroud
+
+RESULT: PASS

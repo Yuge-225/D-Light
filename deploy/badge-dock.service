@@ -1,0 +1,20 @@
+# D-Light dock bridge: waits for the badge on USB, uploads its records to the sunflower,
+# and acts on demo days (long press D1 = sunny, D2 = dark). Starts at every boot.
+# Dumps and upload state stay in ~/dlight_badge.
+# Logs: journalctl --user-unit badge-dock -f
+[Unit]
+Description=D-Light badge dock bridge
+After=sunflower.service
+Wants=sunflower.service
+
+[Service]
+WorkingDirectory=%h/IDD_Final_Project/badge/dock
+# wait (up to 60 s) until the flower's server answers, or a badge docked at boot fails to upload
+ExecStartPre=/usr/bin/python3 %h/IDD_Final_Project/deploy/wait_for_flower.py
+ExecStart=/usr/bin/python3 -u badge_dock.py --loop --demo
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=default.target

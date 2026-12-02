@@ -39,7 +39,52 @@ def morning(f: DayForecast) -> Message:
     )
 
 
-def reaction(s: DaySummary) -> Message:
+# ---- the morning promise ------------------------------------------------------
+def promise_ask(minutes: int) -> Message:
+    return Message("Sun promise?", f"{minutes} min today\nturn knob, press",
+                   "How many minutes of sunshine will you collect today? "
+                   "Turn my knob to choose, then press it to promise.")
+
+
+def promise_made(minutes: int, badge_docked: bool | None = None) -> Message:
+    badge = " Don't forget to take your badge!" if badge_docked is not False else ""
+    return Message(f"Promise: {minutes} min", "Take your badge!",
+                   f"Promise made: {minutes} minutes of sunshine today.{badge}")
+
+
+def badge_taken(minutes: int | None) -> Message:
+    goal = f" Let's get our {minutes} minutes." if minutes else ""
+    return Message("Have a sunny day!", f"Goal: {minutes} min" if minutes else "Wear me outside",
+                   f"Badge is with you. Have a sunny day!{goal}")
+
+
+def promise_line(s: DaySummary, promise: int | None) -> str:
+    """One sentence comparing the day with the morning promise ('' if there was none)."""
+    if not promise:
+        return ""
+    got = round(s.bright_minutes)
+    if got >= promise:
+        return f"You promised {promise} minutes and got {got}. Promise kept! "
+    return f"You promised {promise} minutes and got {got} so far. "
+
+
+def next_promise(s: DaySummary | None, promise: int | None) -> int:
+    """A gentle suggestion for tomorrow: a bit more after a kept promise, the same after a missed one."""
+    base = promise or C.BRIGHT_TARGET_MIN
+    if s is not None and promise and s.bright_minutes >= promise:
+        return min(C.PROMISE_MAX_MIN, base + C.PROMISE_STEP_MIN)
+    return base
+
+
+def reaction(s: DaySummary, promise: int | None = None) -> Message:
+    msg = _reaction(s)
+    if promise:
+        msg.body = f"{s.bright_minutes:.0f} / {promise} min promised\n" + msg.body.split("\n", 1)[-1]
+        msg.speech = promise_line(s, promise) + msg.speech
+    return msg
+
+
+def _reaction(s: DaySummary) -> Message:
     mins = f"{s.bright_minutes:.0f} min bright light"
     if s.state == TOO_MUCH:
         return Message("Whoa, lots of sun!", f"{mins}\nUV dose {s.uv_dose_sed:.1f} SED",
@@ -60,7 +105,17 @@ def needs_doctor(week: list[dict]) -> bool:
     return low >= C.LOW_DAYS_FOR_DOCTOR
 
 
-def night(s: DaySummary | None, f: DayForecast, week: list[dict], day: str) -> Message:
+def night(s: DaySummary | None, f: DayForecast, week: list[dict], day: str,
+          promise: int | None = None) -> Message:
+    """Summary of today (vs the promise) + one piece of advice for tomorrow."""
+    msg = _night(s, f, week, day)
+    if s is not None and promise:
+        msg.speech = (promise_line(s, promise).replace(" so far", "") + msg.speech
+                      + f" Tomorrow's promise? Maybe {next_promise(s, promise)} minutes.")
+    return msg
+
+
+def _night(s: DaySummary | None, f: DayForecast, week: list[dict], day: str) -> Message:
     t = f.best_time_text()
     if needs_doctor(week):
         return Message(

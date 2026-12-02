@@ -27,12 +27,15 @@ class DaySummary:
     max_uvi: float
     score: float             # 0..1, how well the flower was "fed"
     state: str               # HAPPY / OKAY / DROOPY / TOO_MUCH
+    target_min: float = C.BRIGHT_TARGET_MIN   # the day's goal: the user's promise, else the default
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
-def summarize(samples: list[Sample]) -> DaySummary:
+def summarize(samples: list[Sample], target_min: float | None = None) -> DaySummary:
+    """target_min: minutes of bright light that count as a full "light" score (the morning promise)."""
+    target = float(target_min or C.BRIGHT_TARGET_MIN)
     samples = sorted(samples, key=lambda s: s.t)
     bright_s = morning_bright_s = 0.0
     dose_j = 0.0
@@ -50,7 +53,7 @@ def summarize(samples: list[Sample]) -> DaySummary:
 
     vitd = dose_j / C.MED_J_M2 * C.EXPOSED_SKIN_FRACTION * C.FULL_BODY_MED_IU
     bright_min = bright_s / 60
-    light_part = min(1.0, bright_min / C.BRIGHT_TARGET_MIN)
+    light_part = min(1.0, bright_min / target)
     vitd_part = min(1.0, vitd / C.VITD_TARGET_IU)
     score = C.LIGHT_WEIGHT * light_part + C.VITD_WEIGHT * vitd_part
     sed = dose_j / 100
@@ -73,4 +76,5 @@ def summarize(samples: list[Sample]) -> DaySummary:
         max_uvi=round(max((s.uvi for s in samples), default=0.0), 2),
         score=round(score, 3),
         state=state,
+        target_min=target,
     )

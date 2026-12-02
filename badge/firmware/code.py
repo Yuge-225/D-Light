@@ -1,0 +1,718 @@
+# D-Light badge logging firmware (SUN-3). Copy to CIRCUITPY/code.py together
+# with dlight_log.py and check_console.py.
+#
+# Board: Adafruit ESP32-S3 Reverse TFT Feather, CircuitPython 10.3.x.
+# Libraries in CIRCUITPY/lib: adafruit_ltr390, adafruit_max1704x,
+#   adafruit_bus_device, adafruit_register (sensor and gauge), and
+#   adafruit_display_text (status screen only; without it the screen falls
+#   back to plain console text).
+#
+# What it does on every wake:
+#   timer wake (every 60 s): read lux and UV once, append one record to
+#     microcontroller.nvm, deep sleep again. Screen and NeoPixel stay off.
+#   button D1 or D2: show the status screen for a few seconds (minutes of
+#     bright light so far, last reading, record count, battery), take no
+#     sample, sleep until the next sample is due. The screen is drawn upright
+#     for a badge worn with the USB-C end down.
+#   button held for 2 s (SUN-12, demo mode for the show): D1 asks for a
+#     "sunny" day, D2 for a "dark" one, both together for "joy"; holding the
+#     same again cancels.
+#     The screen says DEMO and the badge stays awake until it is docked (10 min
+#     at most). The dock bridge reads the wish and tells the sunflower. Stored
+#     records are not changed. See dlight_demo.py.
+#   USB serial terminal open (docked or a person checking): stay awake, keep
+#     sampling every 60 s and answer the check commands in check_console.py.
+#     WATCH ON makes it print the UV reading four times a second, so the
+#     bridge can see a UV torch shone on the docked badge.
+# While USB is connected CircuitPython only simulates deep sleep, so power use
+# can only be judged on battery with the cable off.
+
+import board
+
+try:  # backlight off first (boot.py already tried; start-up may turn it back on)
+    board.DISPLAY.brightness = 0
+except Exception:
+    pass
+
+import struct
+import time
+
+CODE_START = time.monotonic()  # as early as possible: a button may still be held from the wake
+
+import alarm
+import digitalio
+import supervisor
+
+import check_console
+import dlight_demo
+import dlight_pet
+import dlight_log
+
+INTERVAL_S = dlight_log.INTERVAL_S  # 60
+SETTLE_S = 0.25  # first reading after a mode/gain switch is stale (measured 11-16)
+STATUS_S = 8  # how long the status screen stays on (each press while it is on: again this long)
+PET_FRAME_S = 0.15  # the little sunflower's animation step
+FLIP_AFTER_S = 0.6  # presses this soon after the screen came on do not flip the page (waking press)
+DEMO_SHOW_S = 4  # how long the screen stays on after a demo day is cancelled
+# A button that woke the badge was already down before this program started.
+# Start-up time is not measured (after a real deep sleep it is about a second,
+# after a simulated one much less), so the press is counted from this long
+# before CODE_START. From real sleep the hold is therefore nearer 3 s than 2.
+WAKE_CREDIT_S = 0.5
+WORN_ROTATION = 90  # degrees; the badge hangs with the USB-C end down, so the screen is portrait
+BRIGHT_LUX = 1000  # the sunflower counts a minute as bright from this level up
+LOW_BAT_V = 3.50  # below this, records carry FLAG_LOW_BAT
+STOP_BAT_V = 3.35  # below this, nothing is written (a brown-out mid-write could lose the NVM block)
+LOW_BAT_RETRY_S = 300
+
+# ---------------------------------------------------------------- quiet start
+# Turn off the rest of what lights up or draws power.
+try:
+    supervisor.runtime.rgb_status_brightness = 0
+except Exception:
+    pass
+for _pin in (board.NEOPIXEL_POWER, board.LED):
+    try:
+        _p = digitalio.DigitalInOut(_pin)
+        _p.switch_to_output(value=False)
+    except Exception:
+        pass
+
+# ------------------------------------------------- schedule across deep sleep
+# alarm.sleep_memory survives deep sleep (lost on reset or power loss). It
+# holds the epoch second the next sample is due, so wake-up overhead does not
+# pile up into drift, and so a button press does not shift the schedule.
+# The demo day lives here too, so it is gone after a reset or a flat battery.
+_SM_MAGIC = 0xD2  # 0xD1 was the layout without the two demo fields
+_SM_FMT = "<BIIIBI"  # magic, due (epoch s), resync count, button wakes, demo day, demo expiry (epoch s)
+_sm = alarm.sleep_memory
+
+
+def _sm_load():
+    try:
+        magic, due, resyncs, presses, demo, demo_until = struct.unpack_from(_SM_FMT, _sm, 0)
+        if magic == _SM_MAGIC:
+            if demo not in dlight_demo.MODES:
+                demo, demo_until = dlight_demo.NONE, 0
+            return due, resyncs, presses, demo, demo_until
+    except Exception:
+        pass
+    return None, 0, 0, dlight_demo.NONE, 0
+
+
+def _sm_save(due, resyncs, presses):
+    _sm[0:struct.calcsize(_SM_FMT)] = struct.pack(
+        _SM_FMT, _SM_MAGIC, due, resyncs, presses, demo, demo_until)
+
+
+due, resyncs, presses, demo, demo_until = _sm_load()
+
+# The day's sun promise from the sunflower (GOAL command), in its own slot of sleep
+# memory so the layout above stays as it is. today_seq = first record of today: the
+# badge has no clock, so the bridge says how many minutes have passed since midnight.
+_GOAL_AT = 64
+_GOAL_MAGIC = 0x6F
+_GOAL_FMT = "<BHI"  # magic, goal minutes (0 = none), first seq of today
+
+
+def _goal_load():
+    try:
+        magic, g, s = struct.unpack_from(_GOAL_FMT, _sm, _GOAL_AT)
+        if magic == _GOAL_MAGIC:
+            return g, s
+    except Exception:
+        pass
+    return 0, 0
+
+
+def _goal_save():
+    _sm[_GOAL_AT:_GOAL_AT + struct.calcsize(_GOAL_FMT)] = struct.pack(_GOAL_FMT, _GOAL_MAGIC, goal, today_seq)
+
+
+goal, today_seq = _goal_load()
+
+
+def set_demo(mode):
+    """Set or clear the demo day and keep it across deep sleep."""
+    global demo, demo_until
+    demo = mode
+    demo_until = int(time.time()) + dlight_demo.TTL_S if mode else 0
+    if due is not None:
+        _sm_save(due, resyncs, presses)
+
+
+def demo_expired():
+    """Drop a demo day that was never docked. True when it was just dropped."""
+    if demo and time.time() >= demo_until:
+        set_demo(dlight_demo.NONE)
+        return True
+    return False
+
+# ------------------------------------------------------------------- devices
+i2c = None
+sensor = None
+gauge = None
+try:
+    i2c = board.I2C()
+except Exception as e:
+    print("I2C error", repr(e))
+
+
+def _sensor():
+    global sensor
+    if sensor is None:
+        from adafruit_ltr390 import LTR390
+
+        sensor = LTR390(i2c)
+    return sensor
+
+
+def _gauge():
+    global gauge
+    if gauge is None:
+        from adafruit_max1704x import MAX17048
+
+        gauge = MAX17048(i2c)
+    return gauge
+
+
+def _read(s, uv):
+    """One raw reading. Like the library's .light/.uvs, but gives up after 1 s
+    instead of waiting forever for data_ready."""
+    from adafruit_ltr390 import ALS, UV
+
+    s._mode = UV if uv else ALS
+    deadline = time.monotonic() + 1.0
+    while not s.data_ready:
+        if time.monotonic() > deadline:
+            raise RuntimeError("LTR390 data_ready timeout")
+        time.sleep(0.01)
+    return s._uvs_data_reg if uv else s._als_data_reg
+
+
+def read_light():
+    """Return (als_raw, uvs_raw, flags). Lux: gain 1, 18-bit. UV: gain 18, 18-bit."""
+    from adafruit_ltr390 import Gain, Resolution
+
+    try:
+        s = _sensor()
+        s._enable_bit = True  # it was put in standby after the previous sample
+        s.resolution = Resolution.RESOLUTION_18BIT
+        s.gain = Gain.GAIN_1X
+        _read(s, False)  # stale after the switch; discard
+        time.sleep(SETTLE_S)
+        als = _read(s, False)
+        s.gain = Gain.GAIN_18X
+        _read(s, True)  # stale after the switch; discard
+        time.sleep(SETTLE_S)
+        uvs = _read(s, True)
+        try:
+            s._enable_bit = False  # standby until the next wake
+        except Exception:
+            pass
+        return als, uvs, 0
+    except Exception as e:
+        print("sensor error", repr(e))
+        return 0, 0, dlight_log.FLAG_SENSOR_ERR
+
+
+def battery():
+    """(volts, percent) or (None, None)."""
+    try:
+        g = _gauge()
+        return g.cell_voltage, g.cell_percent
+    except Exception:
+        return None, None
+
+
+# --------------------------------------------------------------------- store
+store = dlight_log.Store()
+if store.error:
+    print("STORE ERROR:", store.error)
+else:
+    store.init_if_fresh()
+
+last_note = ""
+
+
+def status_text():
+    v, pct = battery()
+    parts = ["records=%d/%d" % (store.count, store.capacity),
+             "next_seq=%d" % store.next_seq,
+             "overwritten=%d" % store.overwritten,
+             "resets=%s" % (",".join(str(r) for r in store.resets()) or "-")]
+    if store.error:
+        parts.append("error=%r" % store.error)
+    elif store.count:
+        seq, als, uvs, flags = store.last()
+        parts.append("last=#%d lux=%.0f uvi=%.2f flags=%d"
+                     % (seq, dlight_log.lux(als), dlight_log.uvi(uvs), flags))
+    parts.append("bat=%s" % ("%.2fV %.0f%%" % (v, pct) if v is not None else "?"))
+    parts.append("usb=%d resyncs=%d presses=%d" % (supervisor.runtime.usb_connected, resyncs, presses))
+    parts.append("demo=%s watch=%d" % (dlight_demo.name(demo), 1 if watch_until else 0))
+    if last_note:
+        parts.append(last_note)
+    return " ".join(parts)
+
+
+def take_sample(after_reset=False):
+    """Read the sensor and store one record. Returns a short note."""
+    on_battery = not supervisor.runtime.usb_connected
+    v, _ = battery()
+    if on_battery and v is not None and v < STOP_BAT_V:
+        return "skipped: battery %.2f V" % v
+    als, uvs, flags = read_light()
+    if on_battery and v is not None and v < LOW_BAT_V:
+        flags |= dlight_log.FLAG_LOW_BAT
+    if store.error:
+        return "not stored: " + store.error
+    seq = store.append(als, uvs, flags, after_reset)
+    return "stored #%d als=%d uvs=%d flags=%d%s%s" % (
+        seq, als, uvs, flags, " (after reset)" if after_reset else "",
+        " overwrote oldest" if store.overwritten else "")
+
+
+# -------------------------------------------------------------- status screen
+def bright_minutes(since=0):
+    """Stored records at BRIGHT_LUX or more, from seq `since` on: minutes of bright light
+    (since the last clear, or today when `since` = today_seq). One NVM read, like
+    Store.records(), but without building a list."""
+    raw = bytes(store.nvm[0:store.size])
+    limit = BRIGHT_LUX / dlight_log.LUX_PER_COUNT
+    n = 0
+    for seq in range(max(store.first_seq, since), store.next_seq):
+        off = store._slot_offset(seq)
+        if (int.from_bytes(raw[off:off + 3], "little") & dlight_log.ALS_MAX) >= limit:
+            n += 1
+    return n
+
+
+def _status_rows():
+    """Portrait, 135 x 240. Each line fits 10 characters at scale 2."""
+    v, pct = battery()
+    if demo:  # never let a demo day pass for a real one
+        rows = [("DEMO " + dlight_demo.name(demo).upper(), 2, 0xFF8800)]  # (text, scale, colour)
+    else:
+        rows = [("D-Light", 2, 0xFFD34D)]
+    if store.error:
+        rows.append(("NVM ERROR", 2, 0xFF5555))
+    else:
+        if goal and not demo:  # today vs the promise made at the sunflower
+            got = bright_minutes(today_seq)
+            rows.append(("today/goal", 2, 0xFFFFFF))
+            rows.append(("%d/%d" % (got, goal), 3, 0x6FE07A if got >= goal else 0xFFD34D))
+        else:
+            rows.append(("bright", 2, 0xFFFFFF))
+            rows.append(("%d min" % bright_minutes(), 3, 0xFFD34D))
+        if store.count:
+            seq, als, uvs, flags = store.last()
+            rows.append(("%.0f lux" % dlight_log.lux(als), 2, 0xFFFFFF))
+            rows.append(("UVI %.2f" % dlight_log.uvi(uvs), 2, 0xFFFFFF))
+        else:
+            rows.append(("no records", 2, 0xFFFFFF))
+        rows.append(("rec FULL" if store.full else "rec %d" % store.count, 2, 0x9AA0A6))
+    rows.append(("%.0f%% %.2fV" % (pct, v) if v is not None else "bat ?", 2, 0x9AA0A6))
+    return rows
+
+
+def _today():
+    """(minutes, goal or 0, progress 0..): today's bright minutes against the promise;
+    without a promise, bright minutes since the last clear against 30."""
+    if goal:
+        got = bright_minutes(today_seq)
+        return got, goal, got / goal
+    got = bright_minutes()
+    return got, 0, got / 30.0
+
+
+def _bright_now():
+    if store.error or not store.count:
+        return False
+    return dlight_log.lux(store.last()[1]) >= BRIGHT_LUX
+
+
+def _draw_pet():
+    """Page 1 of the status screen: title, minutes, the animated sunflower, a mood line.
+    Returns (bitmap, progress, bright_now) for the animation, or None without displayio."""
+    import displayio
+    import terminalio
+
+    d = board.DISPLAY
+    d.rotation = WORN_ROTATION
+    try:
+        from adafruit_display_text import label
+    except ImportError:
+        _draw(_status_rows())
+        return None
+    got, g_, progress = _today()
+    title = ("DEMO " + dlight_demo.name(demo).upper(), 0xFF8800) if demo else ("D-Light", 0xFFD34D)
+    root = displayio.Group()
+    root.append(label.Label(terminalio.FONT, text=title[0], scale=2, color=title[1], x=4, y=12))
+    mins = "%d/%d min" % (got, g_) if g_ else "%d min" % got
+    root.append(label.Label(terminalio.FONT, text=mins, scale=2,
+                            color=0x6FE07A if progress >= 1 else 0xFFFFFF, x=4, y=36))
+    bitmap = displayio.Bitmap(dlight_pet.W, dlight_pet.H, len(dlight_pet.COLOURS))
+    palette = displayio.Palette(len(dlight_pet.COLOURS))
+    for i, c in enumerate(dlight_pet.COLOURS):
+        palette[i] = c
+    pet = displayio.Group(scale=dlight_pet.SCALE, x=0, y=48)   # 34 x 5 = 170 px: y 48..218
+    pet.append(displayio.TileGrid(bitmap, pixel_shader=palette))
+    root.append(pet)
+    root.append(label.Label(terminalio.FONT, text=dlight_pet.mood(progress), scale=2,
+                            color=0xFFD34D, x=4, y=229))
+    bright = _bright_now()
+    dlight_pet.draw(bitmap, progress, 0, bright)
+    d.root_group = root
+    d.brightness = 1.0
+    return bitmap, progress, bright
+
+
+def _demo_rows():
+    """What the screen shows while a demo day waits to be docked."""
+    if not demo:
+        return [("DEMO", 3, 0xFF8800), ("OFF", 3, 0x9AA0A6)]
+    day = {dlight_demo.SUNNY: ("SUNNY", 0xFFD34D), dlight_demo.DARK: ("DARK", 0x6FA8FF),
+           dlight_demo.JOY: ("JOY", 0xFF6FB5)}[demo]
+    return [("DEMO", 3, 0xFF8800), (day[0], 3, day[1]),
+            ("dock me", 2, 0xFFFFFF), ("hold key", 2, 0x9AA0A6), ("= cancel", 2, 0x9AA0A6)]
+
+
+def _draw(rows):
+    import displayio
+    import terminalio
+
+    d = board.DISPLAY
+    d.rotation = WORN_ROTATION
+    try:
+        from adafruit_display_text import label
+
+        g = displayio.Group()
+        y = 14
+        for text, scale, colour in rows:
+            if scale == 3:
+                y += 6
+            g.append(label.Label(terminalio.FONT, text=text, scale=scale, color=colour, x=4, y=y))
+            y += 30 if scale == 2 else 40
+        d.root_group = g
+    except ImportError:
+        d.root_group = displayio.CIRCUITPYTHON_TERMINAL
+        print("\n".join(r[0] for r in rows))
+    d.brightness = 1.0
+
+
+def _screen_off():
+    try:
+        board.DISPLAY.brightness = 0
+        board.DISPLAY.root_group = None
+    except Exception:
+        pass
+
+
+def rest_screen():
+    """The screen between presses: DEMO while a demo day is set, otherwise off."""
+    if demo:
+        try:
+            _draw(_demo_rows())
+            return
+        except Exception as e:
+            print("screen error %r" % (e,))
+    _screen_off()
+
+
+def show_demo_change():
+    """After a long press outside the status screen: show the new demo day, or
+    DEMO OFF for a few seconds."""
+    if not demo:
+        try:
+            _draw(_demo_rows())
+            time.sleep(DEMO_SHOW_S)
+        except Exception as e:
+            print("screen error %r" % (e,))
+    rest_screen()
+
+
+# ------------------------------------------------------------------- buttons
+btns = None  # D1 and D2, taken only when needed and given back before deep sleep
+pressed = None  # dlight_demo.Presses for them
+
+
+def get_buttons():
+    global btns, pressed
+    if btns is None:
+        btns = []
+        for p in (board.D1, board.D2):
+            b = digitalio.DigitalInOut(p)
+            b.switch_to_input(pull=digitalio.Pull.DOWN)
+            btns.append(b)
+        pressed = dlight_demo.Presses(len(btns))
+    return btns
+
+
+def release_buttons():
+    global btns, pressed
+    if btns is not None:
+        for b in btns:
+            b.deinit()
+    btns = pressed = None
+
+
+def poll_buttons():
+    """Returns (a button just went down, the demo day was just toggled)."""
+    down = changed = False
+    used = None  # the second button of a two-button press
+    for kind, i in pressed.update([b.value for b in btns], time.monotonic()):
+        if kind == "down":
+            down = True
+        elif kind == "long" and i != used:
+            other = 1 - i
+            both = pressed.down(other)  # D1 and D2 together: joy
+            if both:
+                # The other button must not toggle again, now or a moment later.
+                used = other
+                pressed.consume(other)
+            set_demo(dlight_demo.toggled(demo, i, both))
+            print("EVT demo=%s" % dlight_demo.name(demo))
+            changed = True
+    return down, changed
+
+
+def show_status(seconds=STATUS_S):
+    """Light the status screen for a while and keep watching the buttons: a
+    long press toggles a demo day. A fault here must never stop the logging,
+    so every error is caught and the screen always ends in its rest state."""
+    note = "screen shown"
+    try:
+        get_buttons()
+        page = 0  # 0 = the sunflower, 1 = the numbers; a short press flips
+        anim = _draw_pet()
+        start = time.monotonic()
+        end = start + seconds
+        frame, next_frame = 0, start + PET_FRAME_S
+        while time.monotonic() < end:
+            down, changed = poll_buttons()
+            now = time.monotonic()
+            if changed:
+                note = "demo %s" % dlight_demo.name(demo)
+                _draw(_demo_rows())
+                anim = None
+                end = now + DEMO_SHOW_S
+            elif down and now - start > FLIP_AFTER_S:
+                page = 1 - page
+                if page:
+                    _draw(_status_rows())
+                    anim = None
+                else:
+                    anim = _draw_pet()
+                end = now + seconds
+            if anim and now >= next_frame:
+                frame += 1
+                dlight_pet.draw(anim[0], anim[1], frame, anim[2])
+                next_frame = now + PET_FRAME_S
+            time.sleep(0.02)
+    except Exception as e:
+        note = "screen error %r" % (e,)
+        print(note)
+    rest_screen()
+    return note
+
+
+# --------------------------------------------------- docked UV watch (SUN-12)
+watch_until = 0.0  # time.monotonic() when the watch stops unless asked again; 0 = off
+_uv_live = False  # sensor is running in UV mode with the logging settings
+
+
+def _uv_start():
+    global _uv_live
+    from adafruit_ltr390 import Gain, Resolution
+
+    s = _sensor()
+    s._enable_bit = True
+    s.resolution = Resolution.RESOLUTION_18BIT
+    s.gain = Gain.GAIN_18X  # same settings as the stored records, so raw counts compare
+    _read(s, True)  # stale after the switch; discard
+    _uv_live = True
+
+
+def _uv_stop():
+    global watch_until, _uv_live
+    watch_until = 0.0
+    if _uv_live:
+        _uv_live = False
+        try:
+            _sensor()._enable_bit = False
+        except Exception:
+            pass
+
+
+def _uv_tick():
+    """Print one UV reading. A sensor fault ends the watch, not the logging."""
+    try:
+        if not _uv_live:
+            _uv_start()
+        print("UV %d" % _read(_sensor(), True))
+    except Exception as e:
+        print("ERR uv watch stopped: %r" % (e,))
+        _uv_stop()
+
+
+def cmd_watch(args):
+    global watch_until
+    if args == ["ON"]:
+        watch_until = time.monotonic() + dlight_demo.WATCH_KEEPALIVE_S
+    elif args == ["OFF"]:
+        _uv_stop()
+    elif args:
+        return "ERR use WATCH ON or WATCH OFF"
+    return "watch=%d" % (1 if watch_until else 0)
+
+
+def cmd_demo(args):
+    """DEMO shows the demo day; DEMO SUNNY / DARK / JOY / OFF sets it without the
+    buttons; DEMO DONE is the bridge saying it has passed the day on."""
+    if args:
+        mode = dlight_demo.NONE if args[0] == "DONE" else dlight_demo.parse(args[0])
+        if mode is None or len(args) > 1:
+            return "ERR use DEMO, DEMO SUNNY, DEMO DARK, DEMO JOY, DEMO OFF or DEMO DONE"
+        set_demo(mode)
+        rest_screen()
+    return "demo=%s" % dlight_demo.name(demo)
+
+
+def cmd_goal(args):
+    """GOAL <minutes> <minutes since midnight>: the sunflower's promise for today.
+    GOAL 0 clears it; GOAL alone reports it."""
+    global goal, today_seq
+    if args:
+        try:
+            g = int(args[0])
+            since_midnight = int(args[1]) if len(args) > 1 else 0
+        except (ValueError, IndexError):
+            return "ERR use GOAL <minutes> <minutes since midnight>"
+        if not 0 <= g <= 600 or not 0 <= since_midnight < 1440:
+            return "ERR use GOAL <minutes> <minutes since midnight>"
+        goal = g
+        today_seq = max(0, store.next_seq - since_midnight * 60 // INTERVAL_S)
+        _goal_save()
+    return "goal=%d today_seq=%d today_bright=%d" % (goal, today_seq, bright_minutes(today_seq) if goal else 0)
+
+
+COMMANDS = {"SCREEN": lambda args: show_status(), "DEMO": cmd_demo, "WATCH": cmd_watch, "GOAL": cmd_goal}
+
+
+# --------------------------------------------------------------- awake loops
+def sample_if_due():
+    global due, last_note, _uv_live
+    if time.time() < due:
+        return
+    last_note = take_sample()
+    _uv_live = False  # the sample left the sensor in standby
+    print(last_note)
+    due += INTERVAL_S
+    if time.time() >= due:  # fell behind (e.g. long dump): resync
+        due = time.time() + INTERVAL_S
+    _sm_save(due, resyncs, presses)
+
+
+def docked_loop():
+    """Serial terminal open: stay awake, sample on schedule, answer commands."""
+    global last_note
+    print("D-Light badge logging firmware; commands: STATUS, DUMP, CLEAR YES, SCREEN, DEMO, WATCH ON")
+    get_buttons()
+    rest_screen()
+    next_uv = 0.0
+    while supervisor.runtime.serial_connected:
+        if demo_expired():
+            rest_screen()
+        sample_if_due()
+        check_console.poll(store, status_text, battery, COMMANDS)
+        down, changed = poll_buttons()
+        if changed:  # a hold that began before this loop
+            show_demo_change()
+        elif down:
+            last_note = show_status()
+        now = time.monotonic()
+        if watch_until and now >= watch_until:
+            _uv_stop()
+        if watch_until and now >= next_uv:
+            _uv_tick()
+            next_uv = time.monotonic() + dlight_demo.WATCH_PERIOD_S
+        time.sleep(0.05)
+    _uv_stop()
+
+
+def armed_loop():
+    """A demo day is set and no host is listening: stay awake with DEMO on the
+    screen. In deep sleep the badge would only notice the dock at its next
+    wake, up to a minute later; awake, it answers the bridge at once."""
+    get_buttons()
+    rest_screen()
+    while demo and not supervisor.runtime.serial_connected:
+        if demo_expired():
+            break
+        sample_if_due()
+        if poll_buttons()[1]:
+            show_demo_change()  # the other day, or DEMO OFF
+        time.sleep(0.05)
+    rest_screen()
+
+
+# ---------------------------------------------------------------------- main
+wake = alarm.wake_alarm
+now = time.time()
+if demo and now >= demo_until:
+    demo, demo_until = dlight_demo.NONE, 0
+if isinstance(wake, alarm.pin.PinAlarm):
+    presses += 1
+    if due is None or not 0 < due - now <= INTERVAL_S:
+        due = now + INTERVAL_S
+        resyncs += 1
+    _sm_save(due, resyncs, presses)
+    get_buttons()
+    for _i, _p in enumerate((board.D1, board.D2)):
+        if wake.pin == _p:  # this button is (or was) down since before start-up
+            pressed.preload(_i, CODE_START - WAKE_CREDIT_S)
+    last_note = show_status()
+else:
+    # Timer wake, reset, power-on or reload. If the clock agrees with the
+    # schedule, keep it; otherwise (first boot, reset, clock did not survive
+    # deep sleep) restart the schedule from now.
+    if due is None or abs(now - due) > 5:
+        if due is not None:
+            resyncs += 1
+        due = now
+    # A non-timed boot (power-on, Reset button, brown-out, watchdog) means the
+    # badge was down for an unknown time; the Pi needs to know where (reset
+    # list, data-format.md 3.4). Code reloads keep running and do not count.
+    after_reset = wake is None and supervisor.runtime.run_reason == supervisor.RunReason.STARTUP
+    last_note = take_sample(after_reset)
+    print(last_note)
+    due += INTERVAL_S
+    if "battery" in last_note:
+        due = time.time() + LOW_BAT_RETRY_S
+_sm_save(due, resyncs, presses)
+
+# Stay awake while a host is listening or a demo day waits for the dock.
+while True:
+    if supervisor.runtime.serial_connected:
+        docked_loop()
+    elif demo:
+        armed_loop()
+    else:
+        break
+
+# Deep sleep until the next sample or a button press. D1/D2 have pull-downs and
+# read high when pressed.
+_screen_off()
+release_buttons()
+if i2c is not None:
+    try:
+        i2c.deinit()
+    except Exception:
+        pass
+alarms = [alarm.time.TimeAlarm(epoch_time=due if due > time.time() else time.time() + 1)]
+for p in (board.D1, board.D2):
+    try:
+        alarms.append(alarm.pin.PinAlarm(pin=p, value=True, pull=True))
+    except Exception as e:
+        print("pin alarm", p, repr(e))
+alarm.exit_and_deep_sleep_until_alarms(*alarms)

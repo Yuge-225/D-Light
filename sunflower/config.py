@@ -42,7 +42,7 @@ OLED_WIDTH = 128
 OLED_HEIGHT = 32
 OLED_ADDRESS = 0x3C
 # On a mux channel, not Main: its pull-up resistors on the main bus made the VCNL4040 reads fail.
-OLED_MUX_CHANNEL = 2   # None = on the main bus
+OLED_MUX_CHANNEL = 1   # None = on the main bus
 
 # --- Knob (scrubs through the week) -------------------------------------------
 KNOB_TYPE = "seesaw"   # "seesaw" (Adafruit I2C encoder, 0x36) or "twist" (SparkFun Qwiic Twist)
@@ -53,7 +53,7 @@ KNOB_MUX_CHANNEL = 5   # knob is plugged into mux channel 5; None = on the main 
 TTS_ENGINE = "piper"   # "piper" (natural) or "espeak" (robotic fallback)
 PIPER_MODEL = Path.home() / "piper-voices" / "en_US-hfc_female-medium.onnx"
 TTS_COMMAND = ["espeak-ng", "-s", "150", "-v", "en-us+f3"]   # fallback
-SPEAKER_VOLUME = 0.5   # 0..1, set on start
+SPEAKER_VOLUME = 0.8   # 0..1, set on start
 
 # --- Daily routine (24 h clock, local time) -----------------------------------
 MORNING_START_H = 6
@@ -85,3 +85,16 @@ LOW_DAYS_FOR_DOCTOR = 5      # "droopy" (too little sun) on this many of the las
 # --- Knob: scrub through the week ---------------------------------------------
 REVIEW_DAYS = 7              # today + 6 days back
 REVIEW_IDLE_S = 10           # back to today after this long without touching the knob
+
+# --- Morning promise: minutes of bright light the user plans to collect today ----
+PROMISE_STEP_MIN = 5         # one knob click
+PROMISE_MIN_MIN, PROMISE_MAX_MIN = 5, 180
+PROMISE_IDLE_S = 30          # no knob touch for this long: the shown value counts as the promise
+BADGE_PORT_GLOB = "/dev/ttyACM*"   # the docked badge's USB serial port (taken off = "have a sunny day")
+
+# --- OLED info card in idle: today's minutes vs the promise -----------------------
+OLED_CARD_EVERY_S = 20       # how often (0 = never)
+OLED_CARD_S = 4              # how long, then back to the face
+
+# --- Replay today ------------------------------------------------------------------
+REPLAY_SECONDS = 16          # the whole day, played back in this long

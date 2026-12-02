@@ -1,0 +1,31 @@
+cradle volume 51.64 cm3; badge tilt 10 deg; badge end face 30 mm below the rim top
+
+Dock fit check (badge seated on the cable head, nominal pose; manifold3d intersection + gap)
+
+badge body     vs cradle: overlap   0.0000 mm3, min gap  0.400 mm  
+badge body     vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+plain lid      vs cradle: overlap   0.0000 mm3, min gap  0.400 mm  
+plain lid      vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+magnetic tip   vs cradle: overlap   0.0000 mm3, min gap  1.513 mm  
+magnetic tip   vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+badge body     vs cradle: overlap   0.0000 mm3, min gap  0.400 mm  
+badge body     vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+flower lid     vs cradle: overlap   0.0000 mm3, min gap  0.400 mm  
+flower lid     vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+magnetic tip   vs cradle: overlap   0.0000 mm3, min gap  1.513 mm  
+magnetic tip   vs pot   : overlap   0.0000 mm3, min gap >= 6   mm  
+cradle vs pot: overlap 0.0000 mm3; min gap 0.30 mm
+  saddle to sloping rim top (r 71-79): 0.32, 0.32, 0.32, 0.32, 0.32 mm (set FIX_GAP 0.3)
+  skirt to outer wall (bottom, middle, top): 0.30, 0.30, 0.30 mm
+
+cable head vs badge body (shroud opening walls): overlap 0.0000 mm3, min gap 0.363 mm (opening 13.1 x 8.1 for a 12 x 7 head)
+cable head vs magnetic tip: overlap -0.0000 mm3 (badge seated on the head: faces touch, gap 0.00 mm); head enters the opening 1.0 mm
+badge end face to cup floor: 0.5 mm when the head is at nominal height; 0 if the head sits 0.5 mm low (then the faces still touch)
+cable head vs cradle pocket: overlap 0.0000 mm3, side gap 0.2 mm, head bottoms out on the pocket seat (sets the face height)
+alignment: head-to-opening margin 0.55 mm per side (+0.8 mm lead-in chamfer); worst-case offset from cup play + pocket play 0.60 mm; covered by margin + chamfer
+front lip top 6 mm and side walls 12 mm above the end face; lowest front feature (button tab slots) 16.4 mm above it: nothing covered
+sensor 50 deg cone (60 mm long) vs cradle and pot while docked: overlap 0.0000 mm3
+lift-off: the badge comes straight up out of the cup; the cup is open above, the magnet only has to let go of the tip
+badge top (flower lid) 55 mm above the rim and 1.0 mm outside the rim's outer edge
+
+RESULT: PASS

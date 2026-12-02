@@ -4,7 +4,10 @@
     python -m sunflower.app --sim      # on a laptop, no hardware needed
 
 Keyboard commands (work in both modes, handy for demos):
-    m              morning greeting + forecast
+    m              morning greeting + forecast, then the sun promise (knob)
+    promise [N]    set today's promise (minutes of bright light); no N = ask with the knob
+    t              replay today (head, face and OLED play the day back fast)
+    b              sim only: dock / take the badge
     h <kind>       pretend the badge synced a day: winter | short | cloudy | sunny | beach
     n              night: advice for tomorrow, then sleep
     [  ]           knob: one day back / forward through the week
@@ -15,11 +18,16 @@ Keyboard commands (work in both modes, handy for demos):
     q              quit
 Pi buttons: A = replay today's reaction, B = night advice.
 Knob: turn to scrub through the last 7 days (counter-clockwise = older), press to hear that day.
+      Press while showing today = replay today. In the morning it sets the sun promise.
 """
 
 from __future__ import annotations
 
 import argparse
+import glob
+import os
+import signal
+import stat
 import queue
 import sys
 import threading
@@ -34,13 +42,13 @@ from .hw.proximity import RealProximity, SimProximity
 from .hw.screen import Screen
 from .hw.servos import Head
 from .hw.voice import Voice
-from .logic import advice, forecast
+from .logic import advice, forecast, replay
 from .logic.exposure import DaySummary, summarize
 from .logic.store import Store
 from .tracker import Tracker
 
 LOOP_HZ = 20
-HELP = "Commands: m | h <kind> | n | [ ] | r | p | w | s | q"
+HELP = "Commands: m | promise [N] | t | h <kind> | n | [ ] | r | p | b | w | s | q"
 
 
 class Sunflower:
@@ -59,25 +67,41 @@ class Sunflower:
         self.store = store or Store()
         self.events: queue.Queue = queue.Queue()
 
-        self.mode = "idle"            # idle | review
+        self.mode = "idle"            # idle | review | promise | replay
         self.rest_lift = motions.NEUTRAL_LIFT
         self.review_offset = 0        # 0 = today, -1 = yesterday, ...
         self.review_touched = 0.0
         self.greeted_on = None        # date of last morning greeting
         self.running = True
         self._btn_prev = (False, False)
+        self.promise_value = C.BRIGHT_TARGET_MIN    # shown while choosing the promise
+        self.promise_touched = 0.0
+        self.badge_docked: bool | None = None       # None = unknown (no USB check yet)
+        self._badge_checked = 0.0
+        self.replay_state: dict | None = None       # {index, n, clock} while replaying
+        self.last_screen = ("D-Light", "Hello! I eat sunlight.")
+        self.badge_info: dict = {}                  # battery, last sync (from the bridge's uploads)
+        self._card_next = time.monotonic() + C.OLED_CARD_EVERY_S
+        self._card_face: str | None = None          # face to go back to after the info card
 
     # ---- helpers -------------------------------------------------------------
     def today(self) -> str:
         return date.today().isoformat()
 
+    def show_text(self, title: str, body: str):
+        self.last_screen = (title, body)
+        self.screen.show(title, body)
+
     def say(self, msg: advice.Message):
-        self.screen.show(msg.title, msg.body)
+        self.show_text(msg.title, msg.body)
         self.voice.say(msg.speech)
+
+    def promise_for(self, day: str) -> int | None:
+        return self.store.get_day(day).get("promise_min")
 
     def summary_for(self, day: str) -> DaySummary | None:
         samples = self.store.load_samples(day)
-        return summarize(samples) if samples else None
+        return summarize(samples, target_min=self.promise_for(day)) if samples else None
 
     def today_summary(self) -> DaySummary | None:
         return self.summary_for(self.today())
@@ -93,12 +117,95 @@ class Sunflower:
 
     # ---- behaviours ----------------------------------------------------------
     def do_morning(self):
+        """Weather for today, then ask for the sun promise (one sentence: a new say() cuts the old)."""
         self.greeted_on = date.today()
         f = forecast.get_forecast(offline=self.offline)
         motions.greet(self.head, self.face)
         self.rest_lift = self.head.lift
-        self.say(advice.morning(f))
+        weather = advice.morning(f)
         self.store.update_day(self.today(), best_hour=f.best_hour, max_uvi_forecast=f.max_uvi)
+        ask = self.start_promise(speak=False)
+        self.show_text(weather.title, weather.body)
+        self.voice.say(weather.speech + " " + ask.speech)
+
+    # ---- the sun promise -------------------------------------------------------
+    def start_promise(self, speak: bool = True) -> advice.Message:
+        """Knob mode: turn to choose minutes, press to promise (or wait PROMISE_IDLE_S)."""
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        self.promise_value = int(self.promise_for(self.today()) or self.promise_for(yesterday)
+                                 or C.BRIGHT_TARGET_MIN)
+        self.mode = "promise"
+        self.promise_touched = time.monotonic()
+        self.face.show_promise(self.promise_value)
+        msg = advice.promise_ask(self.promise_value)
+        if speak:
+            self.say(msg)
+        return msg
+
+    def promise_step(self, clicks: int):
+        v = self.promise_value + clicks * C.PROMISE_STEP_MIN
+        self.promise_value = max(C.PROMISE_MIN_MIN, min(C.PROMISE_MAX_MIN, v))
+        self.promise_touched = time.monotonic()
+        self.face.show_promise(self.promise_value)
+        self.show_text("Sun promise?", f"{self.promise_value} min today")
+
+    def make_promise(self, minutes: int, source: str = "knob"):
+        minutes = max(C.PROMISE_MIN_MIN, min(C.PROMISE_MAX_MIN, int(minutes)))
+        self.store.update_day(self.today(), promise_min=minutes)
+        print(f"  [promise] {minutes} min today ({source})")
+        self.mode = "idle"
+        self.face.show("happy")
+        motions.nod(self.head, times=2)
+        self.rest_lift = self.head.lift
+        self.say(advice.promise_made(minutes, self.badge_docked))
+
+    # ---- badge on / off the dock --------------------------------------------------
+    def check_badge(self, now: float):
+        """Every 2 s: is the badge's USB port there? Taken off during the day = 'have a sunny day'."""
+        if self.sim or now - self._badge_checked < 2:
+            return
+        self._badge_checked = now
+        self.set_badge(bool(glob.glob(C.BADGE_PORT_GLOB)))
+
+    def set_badge(self, docked: bool):
+        was, self.badge_docked = self.badge_docked, docked
+        if was and not docked:
+            print("  [badge] taken off the dock")
+            if datetime.now().hour < C.NIGHT_START_H and self.mode == "idle":
+                self.face.show("happy")
+                self.say(advice.badge_taken(self.promise_for(self.today())))
+        elif was is False and docked:
+            print("  [badge] docked (its data arrives through the bridge)")
+
+    # ---- replay today -------------------------------------------------------------
+    def replay_today(self):
+        """Play today back fast: the head follows the light (pan = time of day, lift = brightness),
+        the OLED shows the clock and the bright minutes filling up toward the promise."""
+        day = self.today()
+        frames = replay.timeline(self.store.load_samples(day))
+        if not frames:
+            self.say(advice.Message("Nothing to replay", "Dock your badge",
+                                    "I have no badge data for today yet, so there is nothing to replay."))
+            return
+        target = float(self.promise_for(day) or C.BRIGHT_TARGET_MIN)
+        self.mode = "replay"
+        self.show_text("Replay today", f"{frames[0]['clock']} - {frames[-1]['clock']}")
+        self.voice.say("Let's replay today.")
+        step = max(0.25, C.REPLAY_SECONDS / len(frames))
+        n = len(frames)
+        for i, fr in enumerate(frames):
+            self.replay_state = {"index": i, "n": n, "clock": fr["clock"]}
+            face = "happy" if fr["outside"] else ("neutral" if fr["level"] > 0.45 else "sleepy")
+            self.face.show_replay(face, fr["clock"], fr["total_bright_min"], target, fr["outside"])
+            pan = (-1 + 2 * i / max(1, n - 1)) * C.PAN_LIMIT_DEG * 0.8      # the sun crosses the sky
+            self.head.move(pan=pan, lift=0.1 + 0.85 * fr["level"], duration=step * 0.9)
+            if self.sim:
+                continue
+            time.sleep(step * 0.1)
+        self.replay_state = None
+        self.mode = "idle"
+        self.head.move(pan=0, duration=0.6)
+        self.do_home()
 
     def do_home(self):
         s = self.today_summary()
@@ -106,9 +213,8 @@ class Sunflower:
             self.say(advice.Message("No sun data yet", "Sync your badge", "I haven't heard from your badge yet."))
             return
         self.store.update_day(self.today(), **s.to_dict())
-        msg = advice.reaction(s)
-        self.screen.show(msg.title, msg.body)
-        self.voice.say(msg.speech)
+        msg = advice.reaction(s, self.promise_for(self.today()))
+        self.say(msg)
         if s.state == "too_much":
             motions.worried(self.head, self.face)
         else:
@@ -134,7 +240,7 @@ class Sunflower:
         day = self._review_day()
         s = self.summary_for(day)
         msg = advice.review(day, self.today(), s)
-        self.screen.show(msg.title, msg.body)
+        self.show_text(msg.title, msg.body)
         week = [self.summary_for((date.today() - timedelta(days=i)).isoformat())
                 for i in range(C.REVIEW_DAYS - 1, -1, -1)]
         self.face.show_review(
@@ -156,7 +262,7 @@ class Sunflower:
         self.mode = "idle"
         self.review_offset = 0
         s = self.today_summary()
-        self.screen.show("D-Light", "Today" if s is None else f"Today\n{s.bright_minutes:.0f} min bright light")
+        self.show_text("D-Light", "Today" if s is None else f"Today\n{s.bright_minutes:.0f} min bright light")
         motions.show_day(self.head, self.face, s)
         self.rest_lift = self.head.lift
 
@@ -165,7 +271,7 @@ class Sunflower:
         self.mode = "idle"
         day = self.today()
         f = forecast.get_forecast(date.today() + timedelta(days=1), offline=self.offline)
-        msg = advice.night(self.today_summary(), f, self.week_records(), day)
+        msg = advice.night(self.today_summary(), f, self.week_records(), day, self.promise_for(day))
         self.say(msg)
         self.store.update_day(day, night_advice=msg.title)
         time.sleep(0 if self.sim else 1.0)
@@ -187,6 +293,15 @@ class Sunflower:
         cmd, arg = parts[0], (parts[1] if len(parts) > 1 else "")
         if cmd == "m":
             self.do_morning()
+        elif cmd == "promise":
+            if arg.isdigit():
+                self.make_promise(int(arg), "command")
+            else:
+                self.start_promise()
+        elif cmd == "t":
+            self.replay_today()
+        elif cmd == "b" and self.sim:
+            self.set_badge(not self.badge_docked)
         elif cmd == "h":
             kind = arg or "sunny"
             if kind not in simdata.PROFILES:
@@ -207,6 +322,7 @@ class Sunflower:
         elif cmd == "w":
             self.fake_week()
         elif cmd == "s":
+            print(f"  badge_docked={self.badge_docked} promise={self.promise_for(self.today())}")
             print(f"  mode={self.mode} pan={self.head.pan:.0f} lift={self.head.lift:.2f} "
                   f"present={self.tracker.present} face={self.face.current}")
             print(f"  today={self.store.get_day(self.today())}")
@@ -218,7 +334,15 @@ class Sunflower:
     def _stdin_reader(self):
         for line in sys.stdin:
             self.events.put(("cmd", line))
-        self.events.put(("cmd", "q"))
+        # End of input = quit (Ctrl-D, or the badge team's stop_flower.sh closing its pipe), except
+        # as a boot service: there stdin is /dev/null, which ends at once, so keep running.
+        try:
+            st = os.fstat(sys.stdin.fileno())
+            is_devnull = stat.S_ISCHR(st.st_mode) and not sys.stdin.isatty()
+        except (OSError, ValueError):
+            is_devnull = False
+        if not is_devnull:
+            self.events.put(("cmd", "q"))
 
     # ---- main loop -----------------------------------------------------------
     def run(self):
@@ -242,7 +366,18 @@ class Sunflower:
                     elif kind == "sync":
                         print(f"  [sync] new badge data for {val}")
                         if val == self.today():
+                            self.mode, self.review_offset = "idle", 0
                             self.do_home()
+                    elif kind == "promise":           # from the laptop app
+                        self.make_promise(val, "app")
+                    elif kind == "badge_info":
+                        self.badge_info.update(val)
+                    elif kind == "promise_ask":       # from the laptop app: choose on the knob
+                        self.mode, self.review_offset = "idle", 0
+                        self.start_promise()
+                    elif kind == "replay":            # from the laptop app
+                        self.mode, self.review_offset = "idle", 0
+                        self.replay_today()
             except queue.Empty:
                 pass
 
@@ -254,12 +389,24 @@ class Sunflower:
                 self.do_night()
             self._btn_prev = (a, b)
             d = self.knob.delta()
-            if d:
-                self.review_step(1 if d > 0 else -1)
-            if self.knob.clicked():
-                self.review_speak()
+            clicked = self.knob.clicked()
+            if self.mode == "promise":
+                if d:
+                    self.promise_step(d)
+                if clicked or time.monotonic() - self.promise_touched > C.PROMISE_IDLE_S:
+                    self.make_promise(self.promise_value, "knob" if clicked else "timeout")
+            else:
+                if d:
+                    self.review_step(1 if d > 0 else -1)
+                if clicked:
+                    if self.mode == "review" and self.review_offset != 0:
+                        self.review_speak()
+                    else:
+                        self.mode, self.review_offset = "idle", 0
+                        self.replay_today()
             if self.mode == "review" and time.monotonic() - self.review_touched > C.REVIEW_IDLE_S:
                 self.end_review()
+            self.check_badge(time.monotonic())
 
             # 3) follow the user + idle breathing (not while showing a past day)
             now = time.monotonic()
@@ -271,7 +418,10 @@ class Sunflower:
                 print("  [track] someone is here")
                 self._on_arrival()
 
-            # 4) blink now and then
+            # 4) now and then the OLED shows today's minutes vs the promise, then the face again
+            self.oled_card(now)
+
+            # 5) blink now and then
             if self.mode == "idle" and now - last_blink > 5 and self.face.current == "neutral" and not self.sim:
                 self.face.show("blink")
                 time.sleep(0.12)
@@ -288,6 +438,64 @@ class Sunflower:
             self.do_morning()
         elif h >= C.NIGHT_START_H and "night_advice" not in self.store.get_day(self.today()):
             self.do_night()
+
+    def oled_card(self, now: float):
+        if self._card_face is not None:
+            if self.mode != "idle" or now >= self._card_until:
+                if self.face.current == "card":
+                    self.face.show(self._card_face)
+                self._card_face = None
+            return
+        if not C.OLED_CARD_EVERY_S or self.mode != "idle" or now < self._card_next:
+            return
+        self._card_next = now + C.OLED_CARD_EVERY_S
+        if self.face.current in (None, "card", "blink") or self.face.current.startswith("review"):
+            return
+        s, promise = self.today_summary(), self.promise_for(self.today())
+        target = float(promise or C.BRIGHT_TARGET_MIN)
+        got = s.bright_minutes if s else 0.0
+        if s is None:
+            footer = "dock the badge"
+        elif not promise:
+            footer = "no promise yet"
+        elif got >= promise:
+            footer = "promise kept!"
+        else:
+            footer = f"{promise - got:.0f} min to go"
+        self._card_face = self.face.current
+        self._card_until = now + C.OLED_CARD_S
+        self.face.show_card(self._card_face if self._card_face in ("happy", "sad", "neutral", "worried", "sleepy")
+                            else "neutral", got, target, footer)
+
+    # ---- for the laptop app (sync_server: /api/state, /api/today) --------------------------
+    def api_state(self) -> dict:
+        day = self.today()
+        s = self.today_summary()
+        week = []
+        for i in range(C.REVIEW_DAYS - 1, -1, -1):
+            d = (date.today() - timedelta(days=i)).isoformat()
+            w = self.summary_for(d)
+            week.append({"day": d, "label": advice.day_label(d, day),
+                         "bright_minutes": None if w is None else w.bright_minutes,
+                         "score": None if w is None else w.score,
+                         "state": None if w is None else w.state,
+                         "promise_min": self.promise_for(d)})
+        return {"day": day, "time": datetime.now().strftime("%H:%M"), "mode": self.mode,
+                "face": self.face.current, "screen": {"title": self.last_screen[0], "body": self.last_screen[1]},
+                "promise_min": self.promise_for(day),
+                "promise_choosing": self.promise_value if self.mode == "promise" else None,
+                "target_min": s.target_min if s else float(self.promise_for(day) or C.BRIGHT_TARGET_MIN),
+                "vitd_target_iu": C.VITD_TARGET_IU,
+                "badge_docked": self.badge_docked, "badge": self.badge_info,
+                "today": s.to_dict() if s else None,
+                "week": week, "replay": self.replay_state}
+
+    def api_today(self) -> dict:
+        day = self.today()
+        return {"day": day, "promise_min": self.promise_for(day),
+                "target_min": float(self.promise_for(day) or C.BRIGHT_TARGET_MIN),
+                "replay_seconds": C.REPLAY_SECONDS,
+                "timeline": replay.timeline(self.store.load_samples(day))}
 
     def shutdown(self):
         self.screen.show("Good night", "")
@@ -317,10 +525,15 @@ def main(argv=None):
         flower.fake_week()        # the 6 days before today; today comes from the badge (or 'h')
     if not args.no_server:
         try:
-            sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)))
+            sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)),
+                              state=flower.api_state, today=flower.api_today,
+                              command=lambda kind, val=None: flower.events.put((kind, val)))
             print(f"[sync] listening on port {C.SYNC_PORT}")
         except OSError as e:
             print(f"[sync] server not started: {e}")
+    def _stop(*_):                    # systemd stop / reboot: shut down like Ctrl-C (servos released)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, _stop)
     try:
         flower.run()
     except KeyboardInterrupt:

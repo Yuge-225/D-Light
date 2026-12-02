@@ -1,0 +1,23 @@
+# D-Light sunflower: starts at every boot (user service of "pi").
+# Runs the badge team's demo wrapper (badge/dock/demo/flower_demo.py): our sunflower.app unchanged,
+# plus "demo sunny / demo dark / joy" and the bridge's endpoint on 127.0.0.1:8766.
+# Install / update:  bash deploy/install_service.sh   (on the Pi)
+# Logs:              journalctl --user-unit sunflower -f
+# Stop / start:      systemctl --user stop sunflower  /  systemctl --user start sunflower
+[Unit]
+Description=D-Light sunflower (with the badge demo wrapper)
+After=pipewire.service wireplumber.service
+
+[Service]
+WorkingDirectory=%h/IDD_Final_Project
+# give Wi-Fi a few seconds for the weather forecast; the app also works offline
+ExecStartPre=/bin/sleep 8
+# data: the badge team's folder (real docks and demo days both land here). No --demo-week: it would
+# overwrite the 6 days before today, which now come from the real badge.
+ExecStart=%h/IDD_Final_Project/.venv/bin/python -u badge/dock/demo/flower_demo.py --no-tft --data %h/dlight_badge/demo_data
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=default.target
