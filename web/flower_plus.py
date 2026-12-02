@@ -23,7 +23,7 @@ What it adds, so all four displays tell the same story as the web page:
               near, the head turns AWAY from them, droops a little, the face
               goes "sulky" and it says so. A good day ends it with a line.
   4. TALKING  double-click the knob (or the web page's Talk button, or type
-              "talk"): the flower perks up and listens for 5 s through the webcam's
+              "talk"): the flower perks up and listens for 7 s through the webcam's
               microphone, then answers aloud using the day's sunlight data
               (talk.py: Groq's free speech-to-text and chat, one key).
   5. Keyboard commands for testing: "sulk" (act it out once), "web" (print what

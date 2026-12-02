@@ -27,7 +27,7 @@ import uuid
 GROQ_URL = os.environ.get("DLIGHT_GROQ_URL", "https://api.groq.com/openai/v1")
 STT_MODEL = os.environ.get("DLIGHT_STT_MODEL", "whisper-large-v3-turbo")
 CHAT_MODEL = os.environ.get("DLIGHT_CHAT_MODEL", "openai/gpt-oss-20b")
-RECORD_S = float(os.environ.get("DLIGHT_RECORD_S", "5"))
+RECORD_S = float(os.environ.get("DLIGHT_RECORD_S", "7"))   # 7 s: time to lean in to the mic
 GEMINI_URL = os.environ.get("DLIGHT_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta")
 # 2.5-flash is closed to new keys (404); bigger models often say 503 "high demand". The lite
 # model answers in ~1.4 s on the Pi. On 404/429/500/503 the fallback is tried once.

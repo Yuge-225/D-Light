@@ -22,3 +22,6 @@ Fix bugs upstream first, then copy again.
   turns it off). Found when the flower's own voice was recorded instead of the person.
 - `sunflower_data.py`: skips a broken line (a power cut left zero bytes at the end of a
   day file, and the page would have failed on it).
+- `talk.py`: records 7 s instead of 5 (the mic sits inside the base; time to lean in).
+  Tried raising quiet recordings before sending: Gemini then misheard 3 of 3 times
+  while the quiet original was right 3 of 3, so recordings are sent as they are.
