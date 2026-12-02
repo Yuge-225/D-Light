@@ -34,6 +34,7 @@ import re
 import select
 import sys
 import termios
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -49,6 +50,7 @@ PORT_GLOBS = ("/dev/ttyACM*", "/dev/cu.usbmodem*")
 TITLE_ESCAPE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 DEMO_DAYS = ("sunny", "dark", "joy")  # what a badge can ask for; "joy" is the jubilant routine
 WATCH_KEEPALIVE_S = 10  # the badge stops its UV watch 30 s after the last WATCH ON
+UVS_PER_UVI = 575       # live UV counts per UV index (gain 18, 18-bit; see RECORD_LAYOUT.md)
 
 # Samples per POST. The sunflower reacts once per POST, so a full badge (1620
 # records) must go out in one request; only an oversized replay is split.
@@ -339,19 +341,36 @@ def flower_promise(url):
         return None
 
 
+def web_goal(web_url):
+    """(goal, minute the day started) from the web page: its goal is the one goal, and
+    its "New day" button restarts the day. None if the page cannot be asked."""
+    try:
+        with urllib.request.urlopen(web_url.rstrip("/") + "/api/state", timeout=3) as resp:
+            s = json.loads(resp.read().decode())
+        return int(s.get("today_goal") or 0), int(s.get("day_start_min") or 0)
+    except (urllib.error.URLError, OSError, ValueError, TypeError):
+        return None
+
+
 def push_goal(args, badge, log, last=None):
-    """Tell the badge today's promise, so its status screen (a short press) shows
-    today's bright minutes against it. The badge has no clock: the minutes since
-    midnight tell it which of its records are today's. Returns what was sent, or
-    `last` when nothing changed or the badge cannot take it (older firmware)."""
-    promise = flower_promise(args.url)
-    if promise is None or promise == last:
+    """Tell the badge today's goal, so its status screen (a short press) shows
+    today's bright minutes against it. The badge has no clock: the minutes since the
+    day started (midnight, or the web page's "New day") tell it which of its records
+    are today's. Returns what was sent, or `last` when nothing changed or the badge
+    cannot take it (older firmware)."""
+    got = web_goal(args.web_url) if getattr(args, "web_url", None) else None
+    if got is None:
+        promise = flower_promise(args.url)
+        got = None if promise is None else (promise, 0)
+    if got is None or got == last:
         return last
+    goal, start = got
     lt = time.localtime()
-    reply = badge.ask("GOAL %d %d" % (promise, lt.tm_hour * 60 + lt.tm_min), "OK goal=")
+    since = max(0, lt.tm_hour * 60 + lt.tm_min - start)
+    reply = badge.ask("GOAL %d %d" % (goal, since), "OK goal=")
     if reply and reply.startswith("OK goal="):
-        log("badge: " + reply[3:])
-        return promise
+        log("badge: " + reply[3:] + (" (day restarted %d min ago)" % since if start else ""))
+        return got
     if reply and reply.startswith("ERR unknown command"):
         log("this badge firmware cannot show the promise (older firmware)")
         return -1                                   # do not ask again on this dock
@@ -450,6 +469,45 @@ def act_demo_day(args, badge, day, log):
         log("the badge did not confirm DEMO DONE (%r); its demo day ends by itself after 10 minutes" % reply)
 
 
+class LivePoster:
+    """Sends the docked badge's live readings to the web page's chart, in the
+    background, a batch at most twice a second. Readings are dropped, never
+    queued up, when the page is not there."""
+
+    def __init__(self, web_url, log):
+        self.url = web_url.rstrip("/") + "/api/live"
+        self.log = log
+        self.points = []
+        self.lock = threading.Lock()
+        self.uvi = 0.0
+        self.failed = False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def lux(self, value):
+        with self.lock:
+            self.points = (self.points + [{"t": time.time(), "lux": value, "uvi": self.uvi}])[-20:]
+
+    def _run(self):
+        while True:
+            time.sleep(0.5)
+            with self.lock:
+                batch, self.points = self.points, []
+            if not batch:
+                continue
+            req = urllib.request.Request(self.url, json.dumps({"points": batch}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(req, timeout=2).close()
+                self.failed = False
+            except (urllib.error.URLError, OSError):
+                if not self.failed:
+                    self.log("live light: the web page is not reachable at %s" % self.url)
+                self.failed = True
+
+
+_live = None
+
+
 def watch_uv(args, badge, log):
     """Stay on the docked badge's console until it leaves. Returns when it is gone."""
     trigger = UvTrigger(args.uv_threshold, args.uv_count, args.uv_cooldown)
@@ -457,6 +515,9 @@ def watch_uv(args, badge, log):
     goal = None
     supported = None
     peak, next_report = 0, time.time() + 1
+    global _live
+    if _live is None and getattr(args, "web_url", None):
+        _live = LivePoster(args.web_url, log)
     log("watching the docked badge for UV light (threshold %d raw counts, %d readings in a row)"
         % (args.uv_threshold, args.uv_count))
     while os.path.exists(badge.path):
@@ -471,12 +532,22 @@ def watch_uv(args, badge, log):
         except DockError:
             return
         for ln in lines:
-            if ln.startswith("UV "):
+            if ln.startswith("LUX "):
+                try:
+                    lux = float(ln[4:])
+                except ValueError:
+                    continue
+                supported = True
+                if _live:
+                    _live.lux(lux)
+            elif ln.startswith("UV "):
                 try:
                     raw = int(ln[3:])
                 except ValueError:
                     continue
                 supported = True
+                if _live:
+                    _live.uvi = round(raw / UVS_PER_UVI, 2)
                 peak = max(peak, raw)
                 if trigger.feed(raw, time.time()):
                     log("UV reading %d: a UV light is on the docked badge" % raw)
@@ -643,6 +714,8 @@ def main():
     ap.add_argument("--demo", action="store_true",
                     help="with --loop: act on the badge's demo day and watch the docked badge for UV light")
     ap.add_argument("--demo-url", default="http://127.0.0.1:8766", help="the sunflower's demo wrapper")
+    ap.add_argument("--web-url", default="http://127.0.0.1:8000",
+                    help="the web page: today's goal, its New day button, and the live light chart")
     ap.add_argument("--uv-threshold", type=int, default=150,
                     help="raw UV count that means 'UV torch' (575 counts are one UV index)")
     ap.add_argument("--uv-count", type=int, default=3, help="readings in a row needed, four a second")
@@ -676,6 +749,8 @@ def main():
                 dock_session(args, port, log)
             except DockError as e:
                 log("failed: %s" % e)
+            except OSError as e:            # unplugged while it was opening (the port flickers)
+                log("the badge went away while connecting (%s); waiting for it again" % e)
             if os.path.exists(port):
                 log("done; take the badge off to dock again later")
             while os.path.exists(port):

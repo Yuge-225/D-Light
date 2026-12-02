@@ -1,4 +1,4 @@
-"""What only the web flower keeps: promises and the event list.
+"""What only the web flower keeps: the daily goal and the event list.
 
 The sunlight itself lives in the sunflower program's data folder and is only
 read (sunflower_data.py). This file is web/data/web_state.json; delete it to
@@ -22,7 +22,8 @@ class Store:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-        data.setdefault("promises", {})    # date -> goal minutes
+        data.setdefault("promises", {})    # date -> goal minutes (old per-day promises; read only)
+        data.setdefault("goals", [])       # [{"from": date, "minutes": n}]: the goal set on the page
         data.setdefault("events", [])      # feed / promise events for the page
         data.setdefault("next_event_id", 1)
         return data
@@ -47,6 +48,22 @@ class Store:
             self.data["promises"][date] = int(minutes)
         return self.add_event("promise", date=date, minutes=int(minutes))
 
+    def set_goal(self, date, minutes):
+        """The page's goal, from `date` on. Days before keep the goal they had."""
+        with self.lock:
+            goals = [g for g in self.data["goals"] if g["from"] < date]
+            self.data["goals"] = goals + [{"from": date, "minutes": int(minutes)}]
+            self.data["promises"].pop(date, None)
+        return self.add_event("goal", date=date, minutes=int(minutes))
+
+    def new_day(self, date):
+        """Reset for a demo: forget today's chats, morning plan and summary (past days stay)."""
+        with self.lock:
+            self.data["promises"].pop(date, None)
+            self.data["events"] = [e for e in self.data["events"]
+                                   if not (e["type"] in ("chat", "morning", "summary") and _day_of(e) == date)]
+            self._save()
+
     def clear_promises(self):
         with self.lock:
             self.data["promises"] = {}
@@ -59,3 +76,7 @@ class Store:
     def events_since(self, since):
         with self.lock:
             return [e for e in self.data["events"] if e["id"] > since]
+
+
+def _day_of(ev):
+    return ev.get("date") or time.strftime("%Y-%m-%d", time.localtime(ev["at"]))

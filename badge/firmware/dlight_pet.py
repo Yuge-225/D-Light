@@ -8,6 +8,9 @@
 #   0.35 .. 1         standing taller, swaying, plain face
 #   >= 1              full bloom, smile, little jumps and sparkles ("promise kept")
 #   bright_now        a sun with turning rays in the corner (you are in bright light now)
+#   level (live)      0..1 from the light right now (level_for(lux)): the sun grows, light
+#                     beams reach the flower, it stands up and leans toward the sun, and a
+#                     very strong light (a torch) makes it celebrate
 
 import math
 
@@ -28,10 +31,19 @@ def _disc(out, cx, cy, r, c):
                 out[(x, y)] = c
 
 
-def pixels(progress, frame, bright_now=False):
-    """{(x, y): colour} for one frame. progress = today's bright minutes / promise (0..)."""
+def level_for(lux):
+    """Live light as 0..1 on a log scale: 50 lux 0, 1,000 lux 0.5, 20,000 lux and up 1."""
+    if lux <= 50:
+        return 0.0
+    return min(1.0, math.log(lux / 50.0) / math.log(400.0))
+
+
+def pixels(progress, frame, bright_now=False, level=None):
+    """{(x, y): colour} for one frame. progress = today's bright minutes / promise (0..);
+    level = live light 0..1, or None when there is no live reading."""
     p = max(0.0, progress)
-    full = p >= 1.0
+    live = level is not None
+    full = p >= 1.0 or (live and level >= 0.85)
     out = {}
     # pot (bottom)
     for y in range(29, 34):
@@ -44,12 +56,16 @@ def pixels(progress, frame, bright_now=False):
     hop = 1 if full and frame % 8 in (1, 2) else 0
     # stem: taller with progress, bent over while drooping
     lift = min(1.0, p)
+    if live:
+        lift = max(lift, level)                        # bright light perks it up right now
     top = 27 - (6 + int(round(lift * 12))) - hop      # 9..21 cells above the pot
     bend = max(0.0, DROOP - lift) / DROOP              # 1 = fully drooped
     sway = 0
     if lift >= DROOP:
         amp = 2 if full else 1
         sway = int(round(amp * math.sin(frame * 0.6)))
+    if live and level > 0.3:
+        sway -= 1 + int(level > 0.7)                   # lean toward the sun (top left)
     hx, hy = 13, top
     for y in range(27, top - 1, -1):
         k = (27 - y) / max(1, 27 - top)
@@ -95,8 +111,28 @@ def pixels(progress, frame, bright_now=False):
                 out[(sx, sy)] = SPARK
                 out[(sx - 1, sy)] = out[(sx + 1, sy)] = SPARK
                 out[(sx, sy - 1)] = out[(sx, sy + 1)] = SPARK
+    # live light: a sun that grows with the light, and beams falling on the flower
+    if live and level > 0.05:
+        sx, sy = 4, 4
+        sr = 1.0 + 1.6 * level
+        _disc(out, sx, sy, sr, SUN)
+        long_ = int(round(sr + 1.5 + 2 * level))      # longer rays in stronger light
+        straight = ((0, -1), (1, 0), (0, 1), (-1, 0))
+        diagonal = ((1, -1), (1, 1), (-1, 1), (-1, -1))
+        for dirs, n in ((straight, long_), (diagonal, long_ - 1)) if frame % 2 == 0 else \
+                ((diagonal, long_ - 1), (straight, long_ - 2)):
+            for dx, dy in dirs:
+                for k in range(int(sr) + 2, n + 1):
+                    out[(sx + dx * k, sy + dy * k)] = SUN
+        if level > 0.4:
+            for t in range(3):
+                f = ((frame + 3 * t) % 9) / 9.0
+                bx = int(round(sx + (cx - sx) * f))
+                by = int(round(sy + (cy - sy) * f))
+                if (bx - cx) ** 2 + (by - cy) ** 2 > r * r:
+                    out[(bx, by)] = LIGHT
     # sun in bright light now, rays turn every frame
-    if bright_now:
+    elif bright_now:
         sx, sy = 4, 4                              # top left, clear of the head
         _disc(out, sx, sy, 1.8, SUN)
         rays = ((0, -4), (4, 0), (0, 4), (-4, 0)) if frame % 2 == 0 else ((3, -3), (3, 3), (-3, 3), (-3, -3))
@@ -117,9 +153,9 @@ def mood(progress):
 _last = [None, {}]  # [bitmap, cells drawn last frame]
 
 
-def draw(bitmap, progress, frame, bright_now=False):
+def draw(bitmap, progress, frame, bright_now=False, level=None):
     """Paint one frame into a W x H displayio.Bitmap (only the cells that changed)."""
-    new = pixels(progress, frame, bright_now)
+    new = pixels(progress, frame, bright_now, level)
     if _last[0] is not bitmap:
         bitmap.fill(BG)
         _last[0], _last[1] = bitmap, {}

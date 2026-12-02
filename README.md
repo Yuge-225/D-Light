@@ -24,6 +24,22 @@ Type commands while it runs: `m` morning (+ promise), `promise 40`, `t` replay t
 cd ~/IDD_Final_Project && git pull && systemctl --user restart sunflower dlight-web badge-dock
 ```
 
+### A demo day
+
+1. Web page (port 8000): set the **Daily goal**, then press **New day** twice (today's
+   sunlight is backed up to `reset_backups/`, past days stay).
+2. Take the badge off the dock: the flower wakes up and says the sunshine hours, UV, best
+   time, an activity Gemini suggests and the goal.
+3. Press **D1** on the badge: the screen shows the light live (try a flashlight).
+4. Dock it: the badge sends its data, the flower drinks and eats, the page animates.
+5. The flower says one summary (Gemini): minutes against the goal, a suggestion, and when
+   short, foods with vitamin D and "ask a doctor". While the badge is docked, the page's
+   **Live light** chart shows its sensor with the peak.
+
+New badge firmware: copy `badge/firmware/dlight_pet.py`, then `code.py`, to the
+`CIRCUITPY` drive. If the Pi mounts it read-only ("Write Protect is on"), stop
+`badge-dock`, reset the badge (`microcontroller.reset()` on its console), and copy again.
+
 Change code here and push, not on the Pi, so the two never drift apart. Data, logs and the
 Gemini key live in `~/dlight_badge/`, outside the checkout, so a pull never touches them.
 
@@ -34,7 +50,7 @@ Gemini key live in `~/dlight_badge/`, outside the checkout, so a pull never touc
 | Service | Runs | Logs |
 |---|---|---|
 | `dlight-web` | the team's web flower `web/app.py` on **port 8000** (tamagotchi, growth, debt, sulking, 14 days, replay, demo buttons); it only reads `~/dlight_badge/demo_data` | `journalctl --user-unit dlight-web -f` |
-| `sunflower` | the flower through `web/flower_plus.py` (the team's add-ons: promise and debt from the web page, eating, sulking, talking) around the badge team's demo wrapper `badge/dock/demo/flower_demo.py` (`demo sunny`, `demo dark`, `joy`), data in `~/dlight_badge/demo_data` | `journalctl --user-unit sunflower -f` |
+| `sunflower` | the flower through `web/flower_plus.py` (the team's add-ons: the day starts when the badge leaves the dock (weather + a Gemini plan + the web page's goal), eating, one Gemini summary on docking, debt, sulking, talking) around the badge team's demo wrapper `badge/dock/demo/flower_demo.py` (`demo sunny`, `demo dark`, `joy`), data in `~/dlight_badge/demo_data` | `journalctl --user-unit sunflower -f` |
 | `badge-dock` | `badge/dock/badge_dock.py --loop --demo`: dock the badge on its USB cable and its records go to the flower; a badge long-pressed for a demo day acts it out | `journalctl --user-unit badge-dock -f` |
 
 Stop both before running a `tools/*` test or the badge team's `start_demo.sh` (they share the

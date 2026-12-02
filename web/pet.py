@@ -75,6 +75,7 @@ def stage_for(xp):
 def compute_state(days, web, now, tz):
     """days: {date: summary} from sunflower_data; web: the Store snapshot."""
     promises = web["promises"]
+    goals = sorted(web.get("goals", []), key=lambda g: g["from"])
     real_today = now.astimezone(tz).date()
     # Ignore anything filed after today (a wrong Pi clock), so "today" is the real day.
     dates = sorted(d for d in days if d <= real_today.isoformat())
@@ -82,7 +83,15 @@ def compute_state(days, web, now, tz):
     today_s = today.isoformat()
 
     def goal(d):
-        return promises.get(d, DEFAULT_GOAL)
+        """The goal set on the page (the latest one from on or before d); an old
+        per-day promise wins for its own day."""
+        if d in promises:
+            return promises[d]
+        g = DEFAULT_GOAL
+        for entry in goals:
+            if entry["from"] <= d:
+                g = entry["minutes"]
+        return g
 
     # Debt and streak walk through the recorded days in order.
     debt, streak, best_streak, met_days = 0.0, 0, 0, 0
@@ -151,14 +160,15 @@ def compute_state(days, web, now, tz):
 
     state = {
         "today": today_s,
-                "stage": stage,
+        "stage": stage,
         "xp": xp,
         "next_stage_at": next_at,
         "health": health,
         "sulking": sulking,
         "today_sun": today_sun,
         "today_goal": today_goal,
-        "today_promised": today_s in promises,
+        "today_promised": False,           # the morning knob promise is gone: one goal, set on the page
+        "goal_set_on_page": bool(goals),
         "today_docked": today_day is not None,
         "energy": energy,
         "debt": round(debt),
@@ -208,6 +218,4 @@ def message_for(s):
         if s["debt"] == 0:
             return f"{s['today_sun']} sun minutes! I'm glowing!"
         return f"{s['today_sun']} sun minutes, nice! Still {s['debt']} minutes of debt to go."
-    if s["today_promised"]:
-        return f"You promised {s['today_goal']} minutes. I got {s['today_sun']}. I'm disappointed."
     return f"Only {s['today_sun']} of {s['today_goal']} minutes today... I'm hungry."

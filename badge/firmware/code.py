@@ -335,7 +335,8 @@ def _bright_now():
 
 def _draw_pet():
     """Page 1 of the status screen: title, minutes, the animated sunflower, a mood line.
-    Returns (bitmap, progress, bright_now) for the animation, or None without displayio."""
+    Returns (bitmap, progress, bright_now, bottom label) for the animation, or None
+    without displayio."""
     import displayio
     import terminalio
 
@@ -360,13 +361,14 @@ def _draw_pet():
     pet = displayio.Group(scale=dlight_pet.SCALE, x=0, y=48)   # 34 x 5 = 170 px: y 48..218
     pet.append(displayio.TileGrid(bitmap, pixel_shader=palette))
     root.append(pet)
-    root.append(label.Label(terminalio.FONT, text=dlight_pet.mood(progress), scale=2,
-                            color=0xFFD34D, x=4, y=229))
+    bottom = label.Label(terminalio.FONT, text=dlight_pet.mood(progress), scale=2,
+                         color=0xFFD34D, x=4, y=229)
+    root.append(bottom)
     bright = _bright_now()
     dlight_pet.draw(bitmap, progress, 0, bright)
     d.root_group = root
     d.brightness = 1.0
-    return bitmap, progress, bright
+    return bitmap, progress, bright, bottom
 
 
 def _transfer_screen(title, line):
@@ -512,6 +514,7 @@ def rest_screen():
     listening) the animated sunflower stays on; otherwise off (battery)."""
     global dock_anim
     dock_anim = None
+    _live_label[0] = None  # a new screen: the live lux line is drawn again
     if demo:
         try:
             _draw(_demo_rows())
@@ -597,6 +600,7 @@ def show_status(seconds=STATUS_S):
         start = time.monotonic()
         end = start + seconds
         frame, next_frame = 0, start + PET_FRAME_S
+        next_live, level, shown = start, None, None
         while time.monotonic() < end:
             down, changed = poll_buttons()
             now = time.monotonic()
@@ -613,52 +617,114 @@ def show_status(seconds=STATUS_S):
                 else:
                     anim = _draw_pet()
                 end = now + seconds
+            if anim and now >= next_live:          # live light: the flower reacts as it changes
+                lux = live_lux()
+                next_live = time.monotonic() + LIVE_S
+                if lux is not None:
+                    level = dlight_pet.level_for(lux)
+                    shown = _show_lux(anim[3], lux, shown)
+                    if watch_until:                # docked: the web page's chart keeps going
+                        print("LUX %d" % lux)
             if anim and now >= next_frame:
                 frame += 1
-                dlight_pet.draw(anim[0], anim[1], frame, anim[2])
+                dlight_pet.draw(anim[0], anim[1], frame, anim[2], level)
                 next_frame = now + PET_FRAME_S
             time.sleep(0.02)
     except Exception as e:
         note = "screen error %r" % (e,)
         print(note)
+    if not watch_until:
+        _live_stop()
     rest_screen()
     return note
 
 
 # --------------------------------------------------- docked UV watch (SUN-12)
 watch_until = 0.0  # time.monotonic() when the watch stops unless asked again; 0 = off
-_uv_live = False  # sensor is running in UV mode with the logging settings
+_live_mode = None  # "als" / "uv": the sensor runs continuously for the live screen or the watch
+LIVE_S = 0.3  # the status screen reads the light this often
+live_level = None  # last live light (0..1) for the docked sunflower, while the watch runs
+live_at = 0.0
+_live_label = [None]  # text shown on the docked screen's bottom line
+_watch_n = 0
 
 
-def _uv_start():
-    global _uv_live
+def _live_read(uv):
+    """One raw reading with the logging settings (lux: gain 1, UV: gain 18, both 18-bit),
+    leaving the sensor running; switching costs one discarded (stale) reading."""
+    global _live_mode
     from adafruit_ltr390 import Gain, Resolution
 
     s = _sensor()
-    s._enable_bit = True
-    s.resolution = Resolution.RESOLUTION_18BIT
-    s.gain = Gain.GAIN_18X  # same settings as the stored records, so raw counts compare
-    _read(s, True)  # stale after the switch; discard
-    _uv_live = True
+    want = "uv" if uv else "als"
+    if _live_mode != want:
+        s._enable_bit = True
+        s.resolution = Resolution.RESOLUTION_18BIT
+        s.gain = Gain.GAIN_18X if uv else Gain.GAIN_1X
+        _read(s, uv)  # stale after the switch; discard
+        _live_mode = want
+    return _read(s, uv)
 
 
-def _uv_stop():
-    global watch_until, _uv_live
-    watch_until = 0.0
-    if _uv_live:
-        _uv_live = False
+def _live_stop():
+    global _live_mode
+    if _live_mode:
+        _live_mode = None
         try:
             _sensor()._enable_bit = False
         except Exception:
             pass
 
 
-def _uv_tick():
-    """Print one UV reading. A sensor fault ends the watch, not the logging."""
+def live_lux():
+    """Lux right now, or None on a sensor fault (the logging goes on either way)."""
     try:
-        if not _uv_live:
-            _uv_start()
-        print("UV %d" % _read(_sensor(), True))
+        return dlight_log.lux(_live_read(False))
+    except Exception as e:
+        print("live light error %r" % (e,))
+        _live_stop()
+        return None
+
+
+def _lux_text(lux):
+    if lux < 1000:
+        return "%d lux" % lux
+    if lux < 100000:
+        return "%.1fk lux" % (lux / 1000)
+    return "%dk lux" % (lux // 1000)
+
+
+def _show_lux(lbl, lux, shown):
+    """Put the live lux on the bottom line (only when the text changes: redraws are slow)."""
+    text = _lux_text(lux)
+    if text != shown:
+        lbl.text = text
+        lbl.color = 0xFF9D1C if lux >= 10000 else (0xFFD34D if lux >= BRIGHT_LUX else 0xAAAAAA)
+    return text
+
+
+def _uv_stop():
+    global watch_until, live_level
+    watch_until = 0.0
+    live_level = None
+    _live_stop()
+
+
+def _watch_tick():
+    """Docked watch: "LUX n" three times, then "UV n" (the bridge passes lux to the web
+    page's live chart and watches UV for a torch). A sensor fault ends the watch, not
+    the logging."""
+    global _watch_n, live_level, live_at
+    try:
+        _watch_n += 1
+        if _watch_n % 4 == 0:
+            print("UV %d" % _live_read(True))
+        else:
+            lux = dlight_log.lux(_live_read(False))
+            live_level, live_at = dlight_pet.level_for(lux), time.monotonic()
+            if dock_anim:
+                _live_label[0] = _show_lux(dock_anim[3], lux, _live_label[0])
+            print("LUX %d" % lux)
     except Exception as e:
         print("ERR uv watch stopped: %r" % (e,))
         _uv_stop()
@@ -711,11 +777,11 @@ COMMANDS = {"SCREEN": lambda args: show_status(), "DEMO": cmd_demo, "WATCH": cmd
 
 # --------------------------------------------------------------- awake loops
 def sample_if_due():
-    global due, last_note, _uv_live
+    global due, last_note, _live_mode
     if time.time() < due:
         return
     last_note = take_sample()
-    _uv_live = False  # the sample left the sensor in standby
+    _live_mode = None  # the sample changed the gain and left the sensor in standby
     print(last_note)
     due += INTERVAL_S
     if time.time() >= due:  # fell behind (e.g. long dump): resync
@@ -743,7 +809,8 @@ def docked_loop():
             elif now >= next_frame:
                 frame += 1
                 try:
-                    dlight_pet.draw(dock_anim[0], dock_anim[1], frame, dock_anim[2])
+                    lv = live_level if watch_until and now - live_at < 3 else None
+                    dlight_pet.draw(dock_anim[0], dock_anim[1], frame, dock_anim[2], lv)
                 except Exception as e:
                     print("screen error %r" % (e,))
                     _screen_off()
@@ -760,7 +827,7 @@ def docked_loop():
         if watch_until and now >= watch_until:
             _uv_stop()
         if watch_until and now >= next_uv:
-            _uv_tick()
+            _watch_tick()
             next_uv = time.monotonic() + dlight_demo.WATCH_PERIOD_S
         time.sleep(0.05)
     _uv_stop()

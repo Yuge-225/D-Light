@@ -162,11 +162,11 @@ WEATHER_URL = ("https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude=
                "weather_code,cloud_cover,wind_speed_10m,uv_index,is_day"
                "&hourly=temperature_2m,precipitation_probability,weather_code,uv_index"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
-               "precipitation_sum,uv_index_max,sunrise,sunset,wind_speed_10m_max"
+               "precipitation_sum,uv_index_max,sunrise,sunset,wind_speed_10m_max,sunshine_duration"
                "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
                "&timezone=auto&forecast_days=2")
 WEATHER_TTL_S = 600
-_weather_cache = {"at": 0.0, "text": None}
+_weather_cache = {"at": 0.0, "text": None, "raw": None}
 
 WMO = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
        51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
@@ -178,6 +178,23 @@ WMO = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45:
 
 def _hm(iso):
     return iso[11:16] if iso and len(iso) >= 16 else "?"
+
+
+def sun_facts(raw, i=0):
+    """Day i (0 today, 1 tomorrow): sunshine hours, max UV and the best hour to go out
+    (the hour with the highest UV; midday when UV stays near zero)."""
+    d, h = raw["daily"], raw["hourly"]
+    day = d["time"][i]
+    hours = [(int(t[11:13]), uv or 0.0) for t, uv in zip(h["time"], h.get("uv_index") or [])
+             if t.startswith(day)]
+    best = max(hours, key=lambda x: x[1]) if hours else (12, 0.0)
+    best_h = best[0] if best[1] >= 0.5 else 12
+    label = "noon" if best_h == 12 else f"{best_h % 12 or 12} {'a.m.' if best_h < 12 else 'p.m.'}"
+    return {"date": day, "sunshine_h": round((d.get("sunshine_duration") or [0, 0])[i] or 0) / 3600,
+            "max_uvi": d["uv_index_max"][i] or 0.0, "best_hour": best_h, "best_time": label,
+            "sky": WMO.get(d["weather_code"][i], "unknown"),
+            "high_f": d["temperature_2m_max"][i], "low_f": d["temperature_2m_min"][i],
+            "sunrise": _hm(d["sunrise"][i]), "sunset": _hm(d["sunset"][i])}
 
 
 def weather_text(raw):
@@ -196,6 +213,12 @@ def weather_text(raw):
                      f"({d['precipitation_sum'][i] or 0:.2f} in), max UV {d['uv_index_max'][i] or 0:.1f}, "
                      f"wind up to {d['wind_speed_10m_max'][i]:.0f} mph, "
                      f"sunrise {_hm(d['sunrise'][i])}, sunset {_hm(d['sunset'][i])}.")
+        try:
+            f = sun_facts(raw, i)
+            lines.append(f"{label}: about {f['sunshine_h']:.1f} hours of sunshine; best time for sun "
+                         f"around {f['best_time']}.")
+        except (KeyError, IndexError, TypeError):
+            pass
     # the next hours, every 3 hours, so "will it rain this afternoon?" can be answered
     upcoming = [(t, h["temperature_2m"][i], h["precipitation_probability"][i], h["weather_code"][i])
                 for i, t in enumerate(h["time"]) if t >= now[:13]][:24:3]
@@ -213,12 +236,22 @@ def weather_context():
     try:
         url = WEATHER_URL.format(lat=LAT, lon=LON)
         with urllib.request.urlopen(url, timeout=6) as r:
-            text = weather_text(json.loads(r.read().decode()))
+            raw = json.loads(r.read().decode())
+        text = weather_text(raw)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         print(f"  [talk] weather not available ({e})")
         return _weather_cache["text"] or "The weather service could not be reached just now."
-    _weather_cache.update(at=time.monotonic(), text=text)
+    _weather_cache.update(at=time.monotonic(), text=text, raw=raw)
     return text
+
+
+def weather_facts(i=0):
+    """sun_facts() for today (0) or tomorrow (1), or None without weather."""
+    weather_context()
+    try:
+        return sun_facts(_weather_cache["raw"], i) if _weather_cache["raw"] else None
+    except (KeyError, IndexError, TypeError):
+        return None
 
 
 # --- Groq ----------------------------------------------------------------------------
@@ -262,8 +295,7 @@ def data_context(state):
                      f"your mood: {d.get('flower_state')}.")
     else:
         lines.append("The badge has not been docked yet today, so today's sunlight is unknown.")
-    if state.get("today_promised"):
-        lines.append(f"This morning the user promised {state['today_goal']} minutes of bright light.")
+    lines.append(f"The user's daily goal (set on the web page) is {state.get('today_goal')} minutes of bright light.")
     hist = state.get("history") or []
     if hist:
         lines.append("Recent days (date: bright minutes / goal): " +
@@ -304,12 +336,19 @@ def gemini_reply(wav_path, history, state, key):
         config["thinkingConfig"] = {"thinkingBudget": 0}     # quick answers: no thinking step
     body = {"systemInstruction": {"parts": [{"text": system_text(state)}]},
             "contents": contents, "generationConfig": config}
+    out = _gemini_json(body, key)
+    return str(out.get("heard", "")).strip(), str(out.get("answer", "")).strip()
+
+
+def _gemini_json(body, key, timeout=40):
+    """POST generateContent (falling back to the second model when the first is gone or
+    busy) and return the JSON object the model wrote."""
     reply = None
     for model in dict.fromkeys([GEMINI_MODEL, GEMINI_FALLBACK]):
         req = urllib.request.Request(f"{GEMINI_URL}/models/{model}:generateContent", json.dumps(body).encode(),
                                      {"x-goog-api-key": key, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 reply = json.loads(r.read().decode())
             break
         except urllib.error.HTTPError as e:
@@ -323,7 +362,119 @@ def gemini_reply(wav_path, history, state, key):
         out = json.loads(text)
     except (KeyError, IndexError, ValueError):
         raise RuntimeError(f"Gemini gave no answer: {json.dumps(reply)[:300]}") from None
-    return str(out.get("heard", "")).strip(), str(out.get("answer", "")).strip()
+    return out
+
+
+# --- the day's two speeches: morning plan and evening summary -----------------------------
+
+SPEECH_SCHEMA = {"type": "OBJECT", "required": ["title", "body", "speech"],
+                 "properties": {"title": {"type": "STRING"}, "body": {"type": "STRING"},
+                                "speech": {"type": "STRING"}, "activity": {"type": "STRING"}}}
+
+SPEECH_RULES = """Return JSON. "speech" is spoken aloud by the flower: plain words, no lists, emoji or
+symbols, temperatures as words like "52 degrees", times like "2 p.m.". "title" is at most 18
+characters, "body" at most two short lines (about 40 characters in all, use \n between them);
+both are shown on a small screen."""
+
+MORNING_ASK = """The user just took their light badge off the dock: their day starts now. Greet them
+and plan the day in 3 or 4 short sentences, under 70 words:
+1. Today's weather for sunlight: how many hours of sunshine, the UV index, and the best time to
+   go outside (use the weather data).
+2. Suggest ONE specific outdoor activity that fits this weather and time of year (for example a
+   walk to get coffee, lunch on a sunny bench, a bike ride); put it in "activity" too (a few words).
+3. Remind them of today's goal: {goal} minutes of bright light (use exactly this number).
+Today's numbers: about {sunshine:.0f} hours of sunshine (say it as a whole number), max UV {uvi:.0f},
+best time {best}."""
+
+SUMMARY_ASK = """The user just docked their badge and you ate the sunlight it collected. Today they got
+{got} minutes of bright light and the goal is {goal} minutes: use exactly these two numbers (they are
+newer than the sunlight data above). Give them the day's summary in 3 to 5 short sentences, under 85 words:
+1. How many minutes of bright light they got today compared with the goal ({got} of {goal} minutes).
+2. One concrete, friendly suggestion (for example when to go out tomorrow, using tomorrow's weather).
+3. {vitd}
+Never give a dose or an amount of any supplement, never diagnose, and never say they have a
+deficiency. {extra}"""
+
+VITD_LOW = ("Because they got less sun than the goal, add one gentle sentence about vitamin D: on "
+            "low-sun days some foods have vitamin D (such as salmon or other fatty fish, egg yolks, "
+            "fortified milk or cereal), and if they are often short on sun they could ask a doctor "
+            "whether a supplement makes sense for them.")
+VITD_OK = "They met the goal, so celebrate it; do not talk about supplements."
+_DOSE = re.compile(r"\d[\d,.]*\s*(iu|i\.u\.|mcg|µg|ug|mg|micrograms?|milligrams?|units?)\b", re.I)
+
+
+def _speech_call(ask, state, key):
+    body = {"systemInstruction": {"parts": [{"text": system_text(state)}]},
+            "contents": [{"role": "user", "parts": [{"text": ask + "\n\n" + SPEECH_RULES}]}],
+            "generationConfig": {"temperature": 0.9, "maxOutputTokens": 600,
+                                 "responseMimeType": "application/json", "responseSchema": SPEECH_SCHEMA}}
+    if GEMINI_MODEL.startswith("gemini-2.5-flash"):
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+    out = _gemini_json(body, key, timeout=25)
+    msg = {k: re.sub(r"[*_#`]", "", str(out.get(k, ""))).strip() for k in ("title", "body", "speech", "activity")}
+    if not msg["speech"]:
+        raise RuntimeError("Gemini wrote no speech")
+    msg["title"] = msg["title"][:20] or "D-Light"
+    msg["body"] = msg["body"].replace("\\n", "\n")[:60]
+    return msg
+
+
+def morning_rules(goal, f):
+    """The morning plan without AI (no key, no network)."""
+    if f:
+        sun = (f"About {f['sunshine_h']:.0f} hours of sunshine today, UV up to {f['max_uvi']:.0f}. "
+               f"The best time to step outside is around {f['best_time']}.")
+        act = "a walk in the sun" if f["sunshine_h"] >= 3 else "a short walk at lunchtime"
+        body = f"Sun ~{f['sunshine_h']:.0f}h, UV {f['max_uvi']:.0f}\nBest: {f['best_time']}"
+    else:
+        sun, act, body = "I couldn't reach the weather today.", "a short walk at lunchtime", f"Goal: {goal} min"
+    return {"title": "Good morning!", "body": body, "activity": act,
+            "speech": f"Good morning! {sun} How about {act}? Today's goal is {goal} minutes of bright light."}
+
+
+def morning_plan(state, goal, key):
+    """{title, body, speech, activity, source}: Gemini when it can, rules otherwise."""
+    f = weather_facts(0)
+    if key and provider() == "gemini":
+        try:
+            ask = MORNING_ASK.format(goal=goal, sunshine=f["sunshine_h"] if f else 0,
+                                     uvi=f["max_uvi"] if f else 0, best=f["best_time"] if f else "midday")
+            return {**_speech_call(ask, state, key), "source": "gemini", "weather": f}
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            print(f"  [talk] morning plan from rules ({e})")
+    return {**morning_rules(goal, f), "source": "rules", "weather": f}
+
+
+def summary_rules(got, goal, extra_lines=()):
+    if got >= goal:
+        speech = f"You got {got} minutes of bright light today, and your goal was {goal}. Goal reached, I'm glowing!"
+        title, body = "Goal reached!", f"{got} / {goal} min"
+    else:
+        speech = (f"You got {got} of your {goal} minutes of bright light today. Tomorrow, try to step out "
+                  f"around midday. On low-sun days, foods like salmon, eggs and fortified milk have some "
+                  f"vitamin D, and if you're often short on sun, a doctor can tell you if a supplement makes sense.")
+        title, body = "Need more sun", f"{got} / {goal} min\nvitamin D: fish, eggs"
+    return {"title": title, "body": body, "speech": " ".join([*extra_lines, speech])}
+
+
+def day_summary(state, got, goal, key, notes=(), first=()):
+    """The docking summary: minutes vs goal, a suggestion, a vitamin D food tip when short.
+    notes: extra instructions for Gemini (debt paid off, sunscreen...); first: lines said
+    before the summary either way (the flower forgiving a sulk)."""
+    low = got < goal
+    lead = " ".join(first)
+    if key and provider() == "gemini":
+        try:
+            ask = SUMMARY_ASK.format(got=got, goal=goal, vitd=VITD_LOW if low else VITD_OK, extra=" ".join(notes))
+            msg = _speech_call(ask, state, key)
+            if _DOSE.search(msg["speech"] + " " + msg["body"]):     # never read out a dose
+                raise RuntimeError("the summary named an amount; using the rules")
+            if lead:
+                msg["speech"] = lead + " " + msg["speech"]
+            return {**msg, "source": "gemini", "low": low}
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            print(f"  [talk] summary from rules ({e})")
+    return {**summary_rules(got, goal, list(first)), "source": "rules", "low": low}
 
 
 class Conversation:

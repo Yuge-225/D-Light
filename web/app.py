@@ -81,7 +81,48 @@ def watch_loop():
 
 
 def state_now():
-    return pet.compute_state(flower.days(), store.snapshot(), dt.datetime.now(dt.timezone.utc), TZ)
+    web = store.snapshot()
+    s = pet.compute_state(flower.days(), web, dt.datetime.now(dt.timezone.utc), TZ)
+    today = s["today"]
+    todays = [e for e in web["events"] if e.get("date") == today]
+    s["morning"] = next((e for e in reversed(todays) if e["type"] == "morning"), None)
+    s["summary"] = next((e for e in reversed(todays) if e["type"] == "summary"), None)
+    start = web.get("day_start") or {}
+    s["day_start_min"] = start.get("minute", 0) if start.get("date") == today else 0
+    s["live_now"] = live.latest()
+    return s
+
+
+# --- live light from the docked badge (badge_dock.py posts it, the page draws it) ---
+
+class Live:
+    """The last two minutes of readings, kept in memory only."""
+    KEEP_S = 120
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.points = []          # (t, lux, uvi)
+
+    def add(self, t, lux, uvi):
+        with self.lock:
+            self.points.append((t, lux, uvi))
+            cut = time.time() - self.KEEP_S
+            while self.points and self.points[0][0] < cut:
+                self.points.pop(0)
+
+    def since(self, t0):
+        with self.lock:
+            return [p for p in self.points if p[0] > t0]
+
+    def latest(self):
+        with self.lock:
+            if self.points and time.time() - self.points[-1][0] < 5:
+                t, lux, uvi = self.points[-1]
+                return {"t": t, "lux": lux, "uvi": uvi}
+        return None
+
+
+live = Live()
 
 
 # --- pages and API --------------------------------------------------------------
@@ -112,11 +153,52 @@ def api_events():
     return jsonify(store.events_since(int(request.args.get("since", 0))))
 
 
-@app.post("/api/promise")
-def api_promise():
-    minutes = int((request.get_json(silent=True) or {}).get("minutes", pet.DEFAULT_GOAL))
+@app.post("/api/goal")
+@app.post("/api/promise")          # old name, same thing
+def api_goal():
+    """The daily goal, set only here: the flower reads it, the badge gets it from the bridge."""
+    try:
+        minutes = int((request.get_json(silent=True) or {}).get("minutes", pet.DEFAULT_GOAL))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "minutes must be a number"}), 400
     minutes = max(5, min(240, minutes))
-    return jsonify({"ok": True, "event": store.set_promise(state_now()["today"], minutes)})
+    return jsonify({"ok": True, "event": store.set_goal(state_now()["today"], minutes)})
+
+
+@app.post("/api/flower/event")
+def api_flower_event():
+    """flower_plus.py reports the morning plan and the docking summary, so the page shows them."""
+    body = request.get_json(silent=True) or {}
+    kind = body.get("type")
+    if kind not in ("morning", "summary", "newday_done"):
+        return jsonify({"ok": False, "error": "type must be morning or summary"}), 400
+    keep = {k: body[k] for k in ("title", "body", "speech", "activity", "source", "weather", "got", "goal", "low")
+            if k in body}
+    if "speech" in keep:
+        keep["speech"] = str(keep["speech"])[:1200]
+    return jsonify({"ok": True, "event": store.add_event(kind, date=state_now()["today"], **keep)})
+
+
+@app.post("/api/live")
+def api_live_post():
+    body = request.get_json(silent=True) or {}
+    pts = body.get("points") or [body]
+    for p in pts[-40:]:
+        try:
+            live.add(float(p.get("t") or time.time()), max(0.0, float(p["lux"])), max(0.0, float(p.get("uvi") or 0)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return jsonify({"ok": True})
+
+
+@app.get("/api/live")
+def api_live_get():
+    try:
+        since = float(request.args.get("since") or 0)
+    except ValueError:
+        since = 0.0
+    pts = [{"t": t, "lux": round(lux, 1), "uvi": uvi} for t, lux, uvi in live.since(since)]
+    return jsonify({"now": time.time(), "points": pts})
 
 
 # --- demo -------------------------------------------------------------------------
@@ -126,8 +208,8 @@ def api_demo_flower():
     """Ask flower_demo.py (port 8766) to act out a day: sunny / dark / joy.
     The physical flower moves and speaks; the web page follows from the data."""
     cmd = (request.get_json(silent=True) or {}).get("cmd")
-    if cmd not in ("sunny", "dark", "joy", "talk"):
-        return jsonify({"ok": False, "error": "cmd must be sunny, dark, joy or talk"}), 400
+    if cmd not in ("sunny", "dark", "joy", "talk", "start"):
+        return jsonify({"ok": False, "error": "cmd must be sunny, dark, joy, talk or start"}), 400
     req = urllib.request.Request(DEMO_URL + "/demo", json.dumps({"cmd": cmd}).encode(),
                                  {"Content-Type": "application/json"})
     try:
@@ -188,12 +270,47 @@ def api_demo_week():
     return jsonify({"ok": True, "written": written, "folder": FLOWER_DATA})
 
 
+FLOWER_URL = os.environ.get("DLIGHT_FLOWER_URL", "http://127.0.0.1:8765")
+
+
+def _post_json(url, body, timeout=5):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode() or "{}")
+
+
+@app.post("/api/newday")
 @app.post("/api/demo/reset")
-def api_demo_reset():
-    """Clear promises only. Sunlight data belongs to the sunflower program."""
-    store.clear_promises()
-    store.add_event("reset")
-    return jsonify({"ok": True})
+def api_newday():
+    """One click, a fresh demo day: today's sunlight is moved to a backup folder, today's
+    chats, morning plan and summary are forgotten, the flower forgets it said good morning,
+    and the bridge zeroes the badge's count for today the next time it is docked. Past days
+    and the goal stay."""
+    today = state_now()["today"]
+    samples = os.path.join(FLOWER_DATA, "samples")
+    backup = os.path.join(FLOWER_DATA, "reset_backups")
+    stamp = dt.datetime.now(TZ).strftime("%H%M%S")
+    moved = []
+    for name in (f"{today}.jsonl", f"{today}.before-demo.jsonl"):
+        src = os.path.join(samples, name)
+        if os.path.exists(src):
+            os.makedirs(backup, exist_ok=True)
+            os.replace(src, os.path.join(backup, f"{name}.{stamp}"))
+            moved.append(name)
+    store.new_day(today)
+    now = dt.datetime.now(TZ)
+    with store.lock:
+        store.data["day_start"] = {"date": today, "minute": now.hour * 60 + now.minute, "at": time.time()}
+    watcher.accept_current()
+    flower_ok = True
+    try:
+        _post_json(FLOWER_URL + "/api/act", {"do": "reset"})
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        flower_ok = False
+        print(f"[newday] flower not reachable: {e}")
+    ev = store.add_event("newday", date=today, moved=moved)
+    print(f"[newday] {today}: moved {moved or 'nothing'} to {backup}")
+    return jsonify({"ok": True, "event": ev, "backed_up": moved, "flower": flower_ok})
 
 
 if __name__ == "__main__":
