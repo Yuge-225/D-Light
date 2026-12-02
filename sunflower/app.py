@@ -577,8 +577,7 @@ def main(argv=None):
         try:
             sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)),
                               state=flower.api_state, today=flower.api_today,
-                              command=lambda kind, val=None: flower.events.put((kind, val)),
-                              voice=flower.voice)
+                              command=lambda kind, val=None: flower.events.put((kind, val)))
             print(f"[sync] listening on port {C.SYNC_PORT}")
         except OSError as e:
             print(f"[sync] server not started: {e}")
