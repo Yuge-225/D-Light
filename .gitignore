@@ -5,3 +5,5 @@ data/
 .DS_Store
 *.pyc
 IDD_Final_Project.pdf
+jarvis/dlight_rhythm/logs/
+jarvis/dlight_rhythm/state.json

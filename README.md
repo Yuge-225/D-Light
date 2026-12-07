@@ -65,6 +65,12 @@ I2C devices, the servos and port 8765): `systemctl --user stop badge-dock sunflo
 If the OLED is unplugged the flower keeps running and logs its faces; plug it back in
 and restart the service.
 
+### Second Pi (jarvis): rhythm game
+
+A second Pi 5 with the joystick, a Mini PiTFT and its own speaker plays the optional rhythm
+game once the day's sun reaches 30 minutes, reading this Pi's web page. Code and how to run it:
+[`jarvis/`](jarvis/README.md).
+
 ## Hardware
 
 | Part | Connection | Code |
