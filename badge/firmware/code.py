@@ -74,12 +74,35 @@ try:
     supervisor.runtime.rgb_status_brightness = 0
 except Exception:
     pass
+_quiet = {}  # the pins held low; NEOPIXEL_POWER is switched on again by glow()
 for _pin in (board.NEOPIXEL_POWER, board.LED):
     try:
         _p = digitalio.DigitalInOut(_pin)
         _p.switch_to_output(value=False)
+        _quiet[_pin] = _p
     except Exception:
         pass
+_glow_pin = None
+
+
+def glow(level):
+    """The NeoPixel glows gold while the badge feeds its sunlight to the flower (only on
+    the cable, which powers it). level 0..1; 0 = off and its power cut again."""
+    global _glow_pin
+    try:
+        import neopixel_write
+        power = _quiet.get(board.NEOPIXEL_POWER)
+        if level > 0 and power is not None:
+            power.switch_to_output(value=True)
+        if _glow_pin is None:
+            _glow_pin = digitalio.DigitalInOut(board.NEOPIXEL)
+            _glow_pin.switch_to_output(value=False)
+        k = max(0.0, min(1.0, level))
+        neopixel_write.neopixel_write(_glow_pin, bytearray((int(140 * k), int(255 * k), 0)))  # GRB: gold
+        if level <= 0 and power is not None:
+            power.switch_to_output(value=False)
+    except Exception as e:
+        print("glow error %r" % (e,))
 
 # ------------------------------------------------- schedule across deep sleep
 # alarm.sleep_memory survives deep sleep (lost on reset or power loss). It
@@ -413,6 +436,7 @@ def cmd_simdump(args):
         return "ERR use SIMDUMP SUNNY|DARK <minutes since midnight>"
     n = len(recs)
     v, pct = battery()
+    glow(0.6)
     screen = None
     try:
         screen = _transfer_screen("Sending", "0/%d" % n)
@@ -440,6 +464,7 @@ def cmd_simdump(args):
                 screen = None
             time.sleep(0.03)
     print("END count=%d" % n)
+    glow(0)
     return "simdump %s count=%d bright=%d" % (kind.lower(), n, dlight_sim.bright_minutes(recs, BRIGHT_LUX))
 
 
@@ -457,10 +482,12 @@ def cmd_synced(args):
             frame = 0
             while time.monotonic() < end:
                 frame += 1
+                glow(0.25 + 0.75 * abs((frame % 8) - 4) / 4)   # the sun pulses into the cable
                 dlight_pet.draw_transfer(screen[2], frame, 1.0)
                 time.sleep(PET_FRAME_S)
     except Exception as e:
         print("screen error %r" % (e,))
+    glow(0)
     rest_screen()
     return "synced records=%d minutes=%d" % (recs, mins)
 
@@ -818,7 +845,7 @@ def docked_loop():
                     dock_anim = None
                 next_frame = now + PET_FRAME_S
         sample_if_due()
-        check_console.poll(store, status_text, battery, COMMANDS)
+        check_console.poll(store, status_text, battery, COMMANDS, on_dump=lambda on: glow(0.6 if on else 0))
         down, changed = poll_buttons()
         if changed:  # a hold that began before this loop
             show_demo_change()

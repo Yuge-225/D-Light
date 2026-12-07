@@ -362,6 +362,27 @@ class DemoDay(FirmwareCase):
         self.assertFalse([ln for ln in lines if ln.startswith("stored #") and "sim" in ln])
         self.check_clean(b)
 
+    def test_the_badge_glows_gold_while_it_feeds_the_flower(self):
+        """DUMP, SIMDUMP and the SYNCED animation light the NeoPixel gold (powered); after
+        each it is dark and its power is cut, so it never stays lit or drains the battery."""
+        b = new_badge()
+        connect(b, b.t0 + 5)
+        type_at(b, b.t0 + 70, "DUMP")
+        type_at(b, b.t0 + 75, "SIMDUMP SUNNY 900")
+        type_at(b, b.t0 + 80, "SYNCED 480 70")
+        b.run(seconds=95)
+        lit = [(t, grb, on) for t, grb, on in b.glow if any(grb)]
+        self.assertTrue(lit, "never glowed")
+        self.assertTrue(all(on for _, _, on in lit), "lit without NeoPixel power")
+        self.assertTrue(all(g < r and bl == 0 for _, (g, r, bl), _ in lit), "not gold")
+        for when in (70, 75, 80):              # each command lit it
+            self.assertTrue(any(b.t0 + when <= t < b.t0 + when + 5 for t, _, _ in lit), when)
+        pulses = {grb for t, grb, _ in lit if t >= b.t0 + 80}
+        self.assertGreater(len(pulses), 2, "SYNCED should pulse")
+        self.assertEqual(b.glow[-1][1], (0, 0, 0))
+        self.assertFalse(b.neopixel_power_on(), "NeoPixel power left on")
+        self.check_clean(b)
+
     def test_long_press_while_docked_is_announced(self):
         b = new_badge()
         connect(b, b.t0 + 5)

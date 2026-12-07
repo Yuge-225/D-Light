@@ -62,7 +62,8 @@ class Badge:
         self.stop_at = None
         self.nvm = bytearray(8192)
         self.sleep_memory = bytearray(4096)
-        self.pins = {n: Pin(n) for n in ("D1", "D2", "NEOPIXEL_POWER", "LED")}
+        self.pins = {n: Pin(n) for n in ("D1", "D2", "NEOPIXEL_POWER", "LED", "NEOPIXEL")}
+        self.glow = []  # (badge time, (g, r, b), NeoPixel power on) for each neopixel_write
         self.button_pins = (self.pins["D1"], self.pins["D2"])
         self.presses = [[], []]  # per button: (down, up) in badge time
         self.held = [False, False]  # per button: held by hand (realtime tests)
@@ -200,7 +201,23 @@ class Badge:
                                           CIRCUITPYTHON_TERMINAL="terminal")
         terminalio = types.SimpleNamespace(FONT="font")
         text = types.SimpleNamespace(label=types.SimpleNamespace(Label=_Label))
-        return {"board": board, "alarm": alarm, "digitalio": digitalio, "supervisor": supervisor,
+        power = {}
+
+        def neopixel_write(pin, buf):
+            on = any(p.pin.name == "NEOPIXEL_POWER" and p._out for p in power.values())
+            b.glow.append((b.now(), tuple(buf), on))
+
+        b.neopixel_power_on = lambda: any(p.pin.name == "NEOPIXEL_POWER" and p._out for p in power.values())
+        npw = types.SimpleNamespace(neopixel_write=neopixel_write)
+        real_dio = digitalio.DigitalInOut
+
+        def dio(pin):
+            p = real_dio(pin)
+            power[id(p)] = p
+            return p
+
+        digitalio.DigitalInOut = dio
+        return {"neopixel_write": npw, "board": board, "alarm": alarm, "digitalio": digitalio, "supervisor": supervisor,
                 "microcontroller": microcontroller, "time": time, "sys": sys,
                 "adafruit_ltr390": ltr, "adafruit_max1704x": gauge, "displayio": displayio,
                 "terminalio": terminalio, "adafruit_display_text": text}

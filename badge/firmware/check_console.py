@@ -26,6 +26,7 @@ _battery = lambda: (None, None)
 # More commands, given by code.py: name -> function(list of the other words,
 # upper case) returning a short text. A text that starts with ERR is sent as is.
 _extra = {}
+_on_dump = None  # on_dump(True) before a DUMP, on_dump(False) after (the badge's gold glow)
 
 
 def _reply(*lines):
@@ -64,7 +65,13 @@ def _handle(cmd, store, status_fn):
         if store.error:
             _reply("ERR " + store.error)
         else:
-            _dump(store)
+            if _on_dump:
+                _on_dump(True)
+            try:
+                _dump(store)
+            finally:
+                if _on_dump:
+                    _on_dump(False)
     elif words == ["CLEAR", "YES"]:
         try:
             store.clear()
@@ -84,9 +91,11 @@ def _handle(cmd, store, status_fn):
         _reply("ERR unknown command %r (STATUS, DUMP, CLEAR YES)" % cmd.strip())
 
 
-def poll(store, status_fn, battery_fn=None, extra=None):
+def poll(store, status_fn, battery_fn=None, extra=None, on_dump=None):
     """Read whatever serial input is waiting and run complete lines."""
-    global _line, _battery, _extra
+    global _line, _battery, _extra, _on_dump
+    if on_dump is not None:
+        _on_dump = on_dump
     if battery_fn is not None:
         _battery = battery_fn
     if extra is not None:
