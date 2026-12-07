@@ -16,7 +16,7 @@ NAMES = ("-", "sunny", "dark", "joy")
 LONG_PRESS_S = 2.0  # hold a button this long to toggle a demo day
 TTL_S = 600  # a demo day that is not docked within this time is dropped
 
-WATCH_PERIOD_S = 0.25  # docked UV watch: one "UV <raw>" line this often
+WATCH_PERIOD_S = 0.25  # docked watch: one line this often (3 x "LUX", then "UV")
 WATCH_KEEPALIVE_S = 30  # the watch stops unless the bridge asks again within this
 
 

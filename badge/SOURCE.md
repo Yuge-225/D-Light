@@ -24,3 +24,8 @@ run `dock/badge_dock.py --loop --demo` and `dock/demo/flower_demo.py`.
   test: `test_the_sunflower_moves_and_a_press_flips_to_the_numbers`.
 - Installed on the badge 2026-12-01 (from the Pi, after a serial reset made the drive writable).
   The badge had the Nov 30 `dlight_demo.py` (no joy); the current one is on it now.
+- Synced back 2026-12-07 from the team repo (`certaindragon3/Interactive-Lab-Hub`, branch
+  `Fall2026`, `Final Project/D-Light/badge`, commit ea112c1): `firmware/sim/test_firmware.py`
+  (the watch prints `LUX` three times, then `UV`; new test
+  `test_watch_prints_lux_three_times_then_uv`), and the matching comments in
+  `firmware/code.py` and `firmware/dlight_demo.py`. No behaviour change.

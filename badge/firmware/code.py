@@ -22,8 +22,9 @@
 #     records are not changed. See dlight_demo.py.
 #   USB serial terminal open (docked or a person checking): stay awake, keep
 #     sampling every 60 s and answer the check commands in check_console.py.
-#     WATCH ON makes it print the UV reading four times a second, so the
-#     bridge can see a UV torch shone on the docked badge.
+#     WATCH ON makes it print a reading every quarter second or so: "LUX n" three
+#     times, then "UV n". The bridge feeds the lux to the web page's live chart
+#     and watches UV for a torch shone on the docked badge.
 # While USB is connected CircuitPython only simulates deep sleep, so power use
 # can only be judged on battery with the cable off.
 

@@ -380,7 +380,11 @@ class UvWatch(FirmwareCase):
         return [(t - b.t0, int(ln[3:])) for t, ln in b.out
                 if ln.startswith("UV ") and start <= t - b.t0 < end]
 
-    def test_watch_prints_the_uv_reading_about_4_times_a_second(self):
+    def lux_lines(self, b, start=0.0, end=1e9):
+        return [(t - b.t0, int(ln[4:])) for t, ln in b.out
+                if ln.startswith("LUX ") and start <= t - b.t0 < end]
+
+    def test_watch_prints_lux_three_times_then_uv(self):
         b = new_badge()
         b.uv = lambda t: 900 if b.t0 + 80 <= t < b.t0 + 83 else 4
         connect(b, b.t0 + 5)
@@ -389,8 +393,12 @@ class UvWatch(FirmwareCase):
         b.run(seconds=90)
         self.assertIn("OK watch=1", b.lines())
         self.assertIn("watch=1", [ln for ln in b.lines() if ln.startswith("OK records=")][0])
+        # 1 line in 4 is UV, the other 3 are LUX (the fake board takes ~1.6 s per round,
+        # since switching the sensor between lux and UV takes a moment)
         rate = len(self.uv_lines(b, 71, 81)) / 10
-        self.assertTrue(2.5 <= rate <= 4.2, rate)
+        self.assertTrue(0.45 <= rate <= 1.1, rate)
+        rate = len(self.lux_lines(b, 71, 81)) / 10
+        self.assertTrue(1.4 <= rate <= 3.2, rate)
         self.assertEqual({v for _, v in self.uv_lines(b, 71, 79.5)}, {4})
         self.assertEqual({v for _, v in self.uv_lines(b, 80.5, 82.9)}, {900})
         self.assertEqual({v for _, v in self.uv_lines(b, 83.5, 90)}, {4})
@@ -405,7 +413,7 @@ class UvWatch(FirmwareCase):
         b.run(seconds=150)
         self.assertEqual(len(stored(b)), 3)  # 0, 60, 120 s
         self.assertIn("uvs=7", stored(b)[2])
-        self.assertGreater(len(self.uv_lines(b, 122, 130)), 20)  # back after the 120 s sample
+        self.assertGreater(len(self.uv_lines(b, 122, 130)), 3)  # back after the 120 s sample
         self.check_clean(b)
 
     def test_watch_stops_without_a_keep_alive_and_on_off(self):
@@ -416,9 +424,9 @@ class UvWatch(FirmwareCase):
         type_at(b, b.t0 + 135, "WATCH OFF")
         type_at(b, b.t0 + 140, "WATCH SOMETIMES")
         b.run(seconds=150)
-        self.assertGreater(len(self.uv_lines(b, 70, 100)), 80)
+        self.assertGreater(len(self.uv_lines(b, 70, 100)), 12)
         self.assertEqual(self.uv_lines(b, 101, 130), [])  # 30 s after the last WATCH ON
-        self.assertGreater(len(self.uv_lines(b, 130, 135)), 12)
+        self.assertGreater(len(self.uv_lines(b, 130, 135)), 1)
         self.assertEqual(self.uv_lines(b, 135.5, 150), [])
         self.assertIn("OK watch=0", b.lines())
         self.assertIn("ERR use WATCH ON or WATCH OFF", b.lines())
