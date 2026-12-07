@@ -100,6 +100,34 @@ class RenderTest(unittest.TestCase):
         render.draw_idle(b, 35, 30, True, True)
         self.assertNotEqual(list(a.getdata()), list(b.getdata()))
 
+    def test_idle_animation_moves_and_fits_all_sizes(self):
+        """t= animates (sway, blink, ring light, sparkles); every size and state still draws."""
+        for w, h in SIZES:
+            for kw in (dict(today_sun=12, unlocked_today=False, online=True),
+                       dict(today_sun=34, unlocked_today=True, online=True),
+                       dict(today_sun=None, unlocked_today=False, online=False)):
+                with self.subTest(size=(w, h), **kw):
+                    frames = []
+                    for t in (0.0, 0.7, 1.9, 4.25):
+                        img = render.new_image(w, h)
+                        render.draw_idle(img, kw["today_sun"], 30, kw["unlocked_today"], kw["online"],
+                                         t=t, ip="10.0.0.7")
+                        self.assertEqual(img.size, (w, h))
+                        frames.append(list(img.getdata()))
+                    self.assertGreater(len({tuple(f) for f in frames}), 1, "the idle screen does not move")
+
+    def test_idle_without_t_is_the_still_picture(self):
+        a, b = render.new_image(), render.new_image()
+        render.draw_idle(a, 18, 30, False, True)
+        render.draw_idle(b, 18, 30, False, True, t=None, ip=None)
+        self.assertEqual(list(a.getdata()), list(b.getdata()))
+
+    def test_idle_ip_line_changes_the_picture(self):
+        a, b = render.new_image(), render.new_image()
+        render.draw_idle(a, 18, 30, False, True)
+        render.draw_idle(b, 18, 30, False, True, ip="10.56.130.16")
+        self.assertNotEqual(list(a.getdata()), list(b.getdata()))
+
     def test_draw_countdown_all_sizes(self):
         for w, h in SIZES:
             imgs = []

@@ -1,0 +1,16 @@
+[Unit]
+Description=D-Light rhythm game on jarvis (sunflower idle screen on the Mini PiTFT)
+After=network-online.target pipewire.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/dlight_rhythm
+# DLIGHT_WEB_URL=http://<sunflower Pi>:8000, written by deploy/install_service.sh
+EnvironmentFile=-%h/.config/dlight_rhythm.env
+ExecStart=%h/venv/bin/python -u %h/dlight_rhythm/jarvis_rhythm.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

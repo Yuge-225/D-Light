@@ -254,15 +254,69 @@ class JarvisUnitTest(unittest.TestCase):
         self.clock = U.FakeClock()
         self.out = io.StringIO()
 
-    def app(self, input_factory, auto=False):
+    def app(self, input_factory, auto=False, **kw):
         from dlight_rhythm.screens import NullScreen
         play = FakePlay(["S", "S", "S"])
         with redirect_stdout(self.out):
             a = self.jr.JarvisRhythm(
                 client=None, unlock=self.unlock, screen=NullScreen(), music=U.FakeMusic(self.clock),
                 chart=U.grid_chart(4), wav_path=None, clock=self.clock, input_factory=input_factory,
-                auto=auto, celebrate=False, play=play, show_result_s=0.0)
+                auto=auto, celebrate=False, play=play, show_result_s=0.0, **kw)
         return a, play
+
+    def _count_shows(self, a):
+        shown = []
+        orig = a.screen.show
+        a.screen.show = lambda img: (shown.append(img), orig(img))
+        return shown
+
+    def test_still_idle_draws_only_on_a_change(self):
+        a, _ = self.app(lambda: None, auto=True)
+        shown = self._count_shows(a)
+        with redirect_stdout(self.out):
+            for _ in range(20):
+                a.draw_idle()
+                self.clock.sleep(0.5)
+        self.assertEqual(len(shown), 1)
+
+    def test_animated_idle_keeps_drawing_and_shows_the_address_at_first(self):
+        a, _ = self.app(lambda: None, auto=True, animate=True, ip="10.0.0.7")
+        seen = []
+        from dlight_rhythm import render
+        orig = render.draw_idle
+        render.draw_idle = lambda img, *args, **kw: (seen.append(kw), orig(img, *args, **kw))
+        try:
+            shown = self._count_shows(a)
+            with redirect_stdout(self.out):
+                for _ in range(20):
+                    a.draw_idle()
+                    self.clock.sleep(0.5)
+                a.online = True
+                self.clock.sleep(self.jr.IP_SHOW_S)
+                a.draw_idle()
+        finally:
+            render.draw_idle = orig
+        self.assertEqual(len(shown), 21)
+        self.assertEqual(seen[0].get("ip"), "10.0.0.7")
+        self.assertIn("t", seen[0])
+        self.assertNotIn("ip", seen[-1], "the address stays after IP_SHOW_S while online")
+
+    def test_address_is_looked_up_again_until_the_network_is_up(self):
+        answers = [None, None, "10.0.0.9"]
+        calls = []
+        a, _ = self.app(lambda: None, auto=True, animate=True,
+                        ip_lookup=lambda: (calls.append(1), answers[min(len(calls) - 1, 2)])[1])
+        with redirect_stdout(self.out):
+            for _ in range(40):              # 20 s at 0.5 s steps
+                a.draw_idle()
+                self.clock.sleep(0.5)
+        self.assertEqual(a.ip, "10.0.0.9")
+        self.assertEqual(len(calls), 3, "asked too often, or stopped asking")
+
+    def test_my_address_never_raises(self):
+        for url in ("http://127.0.0.1:8000", "http://10.56.130.13:8000", "garbage"):
+            ip = self.jr.my_address(url)
+            self.assertTrue(ip is None or isinstance(ip, str))
 
     def test_unlock_waits_while_the_stick_fails_to_answer(self):
         """A stick pulled just before the Sun Goal poll (a few failed reads, not yet .lost) must not

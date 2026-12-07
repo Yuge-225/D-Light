@@ -17,13 +17,25 @@ The two programs both want the screen and the stick: run one at a time.
 
 ## Run
 
-On jarvis (stop the course boot screen first, it owns the PiTFT):
+At boot (installed once on jarvis): the game runs as the user service `dlight-rhythm` and
+shows the swaying sunflower idle screen (its address shows for the first 2 minutes, and
+while the flower is offline). It replaces the course's text screen (`piscreen.service`).
 
 ```bash
-sudo systemctl stop piscreen.service
-~/venv/bin/python ~/dlight_rhythm/jarvis_rhythm.py --url http://<sunflower Pi>:8000
-~/venv/bin/python ~/dlight_rhythm/jarvis_rhythm.py --url http://<sunflower Pi>:8000 --force   # a round now
+bash ~/dlight_rhythm/deploy/install_service.sh http://<sunflower Pi>:8000   # once
+journalctl --user-unit dlight-rhythm -f                                      # logs
 ```
+
+Update jarvis from this repo (from the Mac, then restart):
+
+```bash
+rsync -a --exclude logs --exclude state.json --exclude __pycache__ jarvis/dlight_rhythm/ pi@<jarvis>:dlight_rhythm/
+ssh pi@<jarvis> systemctl --user restart dlight-rhythm
+```
+
+By hand instead (stop the service first: `systemctl --user stop dlight-rhythm`):
+`~/venv/bin/python ~/dlight_rhythm/jarvis_rhythm.py --url http://<sunflower Pi>:8000 --force`
+plays a round now; `--no-anim` gives the still idle screen.
 
 On a Mac, no hardware (arrow keys): `cd jarvis/dlight_rhythm && python3 -m dlight_rhythm --force`.
 

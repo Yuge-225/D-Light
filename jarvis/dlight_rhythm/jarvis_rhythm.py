@@ -41,6 +41,8 @@ from dlight_rhythm.trigger import SUN_GOAL_MIN, FlowerClient, UnlockState   # no
 
 IDLE_HZ = 20              # idle loop rate: stick, buttons, queue
 IDLE_DRAW_FPS = 5         # idle screen redraws at most this often, and only on a change
+IDLE_ANIM_FPS = 8         # with the animation on: redraws this often, change or not
+IP_SHOW_S = 120           # the address line shows this long after start (and while offline)
 PROBE_EVERY_S = 5.0       # retry a missing joystick this often
 CELEBRATE_GRADES = ("S", "A", "B")
 HARDWARE_ERRORS = (ImportError, OSError, RuntimeError, ValueError, AttributeError, NotImplementedError)
@@ -181,7 +183,8 @@ class JarvisRhythm:
 
     def __init__(self, *, client, unlock, screen, music, chart, wav_path, clock,
                  input_factory=None, auto: bool = False, buttons=None, celebrate: bool = True,
-                 play=None, show_result_s: float = 4.0, goal: float = SUN_GOAL_MIN):
+                 play=None, show_result_s: float = 4.0, goal: float = SUN_GOAL_MIN,
+                 animate: bool = False, ip: str | None = None, ip_lookup=None):
         if play is None:
             from dlight_rhythm.game import play_round as play
         self.client, self.unlock, self.screen, self.music = client, unlock, screen, music
@@ -193,6 +196,10 @@ class JarvisRhythm:
         self.play = play
         self.show_result_s = show_result_s
         self.goal = goal
+        self.animate, self.ip = animate, ip
+        self.ip_lookup = ip_lookup       # () -> address or None; asked again until it answers
+        self._next_ip_try = -math.inf
+        self._t0 = clock.now()
 
         self.inbox: queue.Queue = queue.Queue()
         self.stop = threading.Event()
@@ -405,18 +412,28 @@ class JarvisRhythm:
 
     def draw_idle(self, force: bool = False) -> None:
         now = self.clock.now()
-        if not force and now - self._last_draw < 1.0 / IDLE_DRAW_FPS:
+        if not force and now - self._last_draw < 1.0 / (IDLE_ANIM_FPS if self.animate else IDLE_DRAW_FPS):
             return
         s = self.last_state
         view = (None if s is None else round(s["today_sun"], 1), self.replay_allowed(), self.online,
                 self.has_stick or self.auto)
-        if not force and view == self._last_view:
+        if not force and not self.animate and view == self._last_view:
             return
         from dlight_rhythm import render
         img = render.new_image(self.screen.width, self.screen.height)
         notice = None if self.has_stick else "No joystick"
+        extra = {}
+        if self.animate:
+            extra["t"] = now - self._t0
+        if self.ip is None and self.ip_lookup is not None and now >= self._next_ip_try:
+            self._next_ip_try = now + 5.0     # at boot the Wi-Fi comes up after we start
+            self.ip = self.ip_lookup()
+            if self.ip:
+                say(f"this Pi's address: {self.ip} (on the idle screen for {IP_SHOW_S} s after start)")
+        if self.ip and (now - self._t0 < IP_SHOW_S or not self.online):
+            extra["ip"] = self.ip
         try:
-            render.draw_idle(img, view[0], self.goal, view[1], self.online, notice=notice)
+            render.draw_idle(img, view[0], self.goal, view[1], self.online, notice=notice, **extra)
         except TypeError:                # a renderer without the notice keyword
             render.draw_idle(img, view[0], self.goal, view[1], self.online)
             if notice:
@@ -478,6 +495,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--invert-x", action="store_true", help="joystick: swap left and right")
     ap.add_argument("--invert-y", action="store_true", help="joystick: swap up and down")
     ap.add_argument("--no-audio", action="store_true", help="no music")
+    ap.add_argument("--no-anim", action="store_true", help="a still idle screen (no swaying flower)")
     ap.add_argument("--no-celebrate", action="store_true", help="never ask the Sunflower to celebrate")
     ap.add_argument("--poll-s", type=float, default=3.0, help="seconds between /api/state polls (default 3)")
     return ap
@@ -521,6 +539,22 @@ def _stick_factory(invert_x: bool, invert_y: bool):
     return make
 
 
+def my_address(url: str) -> str | None:
+    """This Pi's address on the network that reaches the flower (no packet is sent)."""
+    import socket
+    from urllib.parse import urlparse
+    host = urlparse(url).hostname or "10.255.255.255"
+    if host in ("127.0.0.1", "localhost"):
+        host = "10.255.255.255"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+            so.connect((host, 9))
+            ip = so.getsockname()[0]
+    except OSError:
+        return None
+    return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
+
+
 def _on_sigterm(signum, frame):
     raise KeyboardInterrupt
 
@@ -558,7 +592,8 @@ def main(argv: list[str] | None = None) -> int:
         client=FlowerClient(args.url), unlock=UnlockState(args.state), screen=screen,
         music=make_player(no_audio=args.no_audio), chart=chart, wav_path=wav_path, clock=clock,
         input_factory=_fake_input_factory() if args.fake else _stick_factory(args.invert_x, args.invert_y),
-        auto=args.auto, buttons=buttons, celebrate=not args.no_celebrate)
+        auto=args.auto, buttons=buttons, celebrate=not args.no_celebrate,
+        animate=not args.no_anim, ip_lookup=lambda: my_address(args.url))
 
     signal.signal(signal.SIGTERM, _on_sigterm)
     say(f"web flower at {app.client.base}; Unlock at {SUN_GOAL_MIN} sun minutes; "

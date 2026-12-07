@@ -218,8 +218,10 @@ def sparkle(d, cx, cy, r, fill):
                (cx, cy + r), (cx - q, cy + q), (cx - r, cy), (cx - q, cy - q)], fill=fill)
 
 
-def sunflower(d, cx, cy, r, petal=SUN, petal_back=SUN_DEEP, face=True, happy=False):
-    """Petals round a seed disc with a little face. r is the petal tip radius."""
+def sunflower(d, cx, cy, r, petal=SUN, petal_back=SUN_DEEP, face=True, happy=False,
+              spin=0.0, blink=False):
+    """Petals round a seed disc with a little face. r is the petal tip radius.
+    spin turns the petals (radians); blink closes the eyes."""
     n = 12
     disc = r * 0.46
     for layer, col, off in ((0, petal_back, math.pi / n), (1, petal, 0.0)):
@@ -228,7 +230,7 @@ def sunflower(d, cx, cy, r, petal=SUN, petal_back=SUN_DEEP, face=True, happy=Fal
         base = disc * 0.75
         a_ax, mid = (length - base) / 2, (base + length) / 2
         for i in range(n):
-            a = 2 * math.pi * i / n + off
+            a = 2 * math.pi * i / n + off + spin
             ux, uy = math.cos(a), math.sin(a)
             pts = []
             for j in range(14):
@@ -241,7 +243,11 @@ def sunflower(d, cx, cy, r, petal=SUN, petal_back=SUN_DEEP, face=True, happy=Fal
         e = max(1.0, disc * 0.13)
         ex, ey = disc * 0.36, disc * 0.18
         for sx in (-1, 1):
-            d.ellipse((cx + sx * ex - e, cy - ey - e, cx + sx * ex + e, cy - ey + e), fill=BG)
+            if blink:
+                d.line((cx + sx * ex - e * 1.3, cy - ey, cx + sx * ex + e * 1.3, cy - ey),
+                       fill=BG, width=max(1, round(e * 0.8)))
+            else:
+                d.ellipse((cx + sx * ex - e, cy - ey - e, cx + sx * ex + e, cy - ey + e), fill=BG)
         sw = max(1, int(disc * 0.12))
         if happy:
             d.chord((cx - disc * 0.45, cy - disc * 0.2, cx + disc * 0.45, cy + disc * 0.62),
@@ -416,8 +422,10 @@ def draw_frame(img, s: FrameState) -> None:
 # ---- idle ----------------------------------------------------------------------------------
 
 def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, online: bool,
-              *, notice: str | None = None) -> None:
-    """notice: an optional extra status line (for example "No joystick"), shown in red at the bottom."""
+              *, notice: str | None = None, t: float | None = None, ip: str | None = None) -> None:
+    """notice: an optional extra status line (for example "No joystick"), shown in red at the bottom.
+    t: seconds since start, for the animation (the flower sways, turns and blinks, a light runs
+    round the ring, sparkles twinkle); None draws the still picture. ip: a small address line."""
     w, h = img.size
     d = ImageDraw.Draw(img)
     d.rectangle((0, 0, w, h), fill=BG)
@@ -442,6 +450,12 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
         r = max(6, min((h - hdr) / 2 - 4 - 4 * k, w * 0.22))
         cx, cy = r + 10 * k + 3, hdr + (h - hdr) / 2
         text_box = (cx + r + 6, hdr + 2, w - 4, h - 3)
+    anim = t is not None
+    if anim:
+        sway = math.sin(t * (0.9 if online else 0.5)) * (2.0 if online else 1.2) * k
+        bob = math.sin(t * 1.8) * 1.2 * k if online else abs(math.sin(t * 0.5)) * 1.5 * k
+    else:
+        sway = bob = 0.0
     ring_w = max(2, round(7 * k))
     ring_col = LEAF if reached else SUN if online else MUTED
     d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=PANEL, width=ring_w)
@@ -452,17 +466,40 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
             tr = r - ring_w / 2
             tx, ty = cx + tr * math.cos(a), cy + tr * math.sin(a)
             dot = ring_w * 0.75
+            if anim and online:
+                dot *= 1.0 + 0.25 * math.sin(t * 4.0)
             d.ellipse((tx - dot, ty - dot, tx + dot, ty + dot), fill=INK)
+        if anim and online:                       # a light running round the filled part
+            span = 360 * frac
+            head = (t * 70.0) % max(span, 1.0)
+            for j, fade in enumerate((0.15, 0.3, 0.5, 0.75)):
+                a0 = -90 + head - 6 * (4 - j)
+                if a0 < -90:
+                    continue
+                d.arc((cx - r, cy - r, cx + r, cy + r), a0, a0 + 6, fill=mix(ring_col, INK, fade),
+                      width=ring_w)
     fr = r - ring_w - max(2, 4 * k)
+    fx, fy = cx + sway, cy + bob
+    spin = math.sin(t * 0.6) * 0.18 if anim else 0.0
+    blink = anim and (t % 4.2) < 0.16
     if online:
-        sunflower(d, cx, cy, fr, happy=reached)
+        sunflower(d, fx, fy, fr, happy=reached, spin=spin, blink=blink)
     else:
-        sunflower(d, cx, cy, fr, petal=mix(MUTED, BG, 0.35), petal_back=mix(MUTED, BG, 0.55),
-                  happy=False)
+        sunflower(d, fx, fy, fr, petal=mix(MUTED, BG, 0.35), petal_back=mix(MUTED, BG, 0.55),
+                  happy=False, spin=spin, blink=blink or (anim and (t % 2.5) < 1.2))
     if reached and online:
-        for ang, sr in ((-50, 6), (35, 4), (150, 5), (215, 3.5)):
+        for i, (ang, sr) in enumerate(((-50, 6), (35, 4), (150, 5), (215, 3.5))):
+            if anim:
+                ang += t * 25.0
+                sr *= 0.55 + 0.45 * abs(math.sin(t * 2.2 + i * 1.3))
             a = math.radians(ang)
             sparkle(d, cx + (r + 2) * math.cos(a), cy + (r + 2) * math.sin(a), sr * k + 1, INK)
+    elif online and anim and not reached:          # a small sun mote drifting up past the ring
+        ph = (t * 0.35) % 1.0
+        mx = cx + r * 0.85 + math.sin(t * 2.0) * 3 * k
+        my = cy + r - ph * 2 * r
+        mr = (1.5 + 1.5 * math.sin(ph * math.pi)) * k
+        d.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=mix(SUN, BG, 1 - math.sin(ph * math.pi)))
 
     # the numbers and the message
     x0, y0, x1, y1 = text_box
@@ -485,7 +522,8 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
     msg_f = font(max(7, round(12 * k)))
     if not online:
         st.text("Flower offline", font(max(7, round(13 * k)), bold=True), BAD, pad=2)
-        st.para("Waiting for the flower to answer...", msg_f, MUTED, max_lines=2)
+        dots = "..." if not anim else "." * (1 + int(t * 2) % 3)
+        st.para("Waiting for the flower to answer" + dots, msg_f, MUTED, max_lines=2)
     elif unlocked_today or reached:
         msg = "Press the stick to dance again" if unlocked_today else "Goal reached! Get ready..."
         pf = font(max(7, round(12 * k)), bold=True)
@@ -494,7 +532,8 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
         ph = len(lines) * (lh + 3) + 10 * k
 
         def pill(y, lines=lines, lh=lh, ph=ph):
-            d.rounded_rectangle((x0 + 2, y, x1 - 2, y + ph), radius=max(3, round(8 * k)), fill=SUN)
+            fill = mix(SUN, INK, 0.25 * (0.5 + 0.5 * math.sin(t * 3.0))) if anim else SUN
+            d.rounded_rectangle((x0 + 2, y, x1 - 2, y + ph), radius=max(3, round(8 * k)), fill=fill)
             yy = y + 5 * k
             for line in lines:
                 text_at(d, (x0 + x1) / 2, yy + lh / 2 + 1, line, pf, BG)
@@ -507,6 +546,8 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
         st.text(f"{left} more to go", font(max(7, round(11 * k)), mono=True), SUN)
     if notice:
         st.text(notice, font(max(7, round(11 * k)), bold=True), BAD)
+    if ip:
+        st.text(ip, fit_font(d, ip, x1 - x0, max(7, round(10 * k)), mono=True), MUTED)
     st.draw(y0, y1)
 
 
