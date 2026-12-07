@@ -35,6 +35,11 @@ class RealProximity:
         mux = adafruit_tca9548a.TCA9548A(i2c, address=C.MUX_ADDRESS)
         self.sensors = [make_sensitive(adafruit_vcnl4040.VCNL4040(mux[ch]))
                         for ch in C.PROX_MUX_CHANNELS]
+        for s in self.sensors:
+            try:
+                s.light_integration_time = adafruit_vcnl4040.VCNL4040.ALS_80MS   # widest light range
+            except OSError:
+                pass
 
     def read(self) -> list[float]:
         out = []
@@ -42,6 +47,17 @@ class RealProximity:
             try:
                 out.append(float(s.proximity))
             except OSError:  # loose Qwiic cable shouldn't crash the flower
+                out.append(0.0)
+        return out
+
+
+    def read_light(self) -> list[float]:
+        """Ambient light of the three sensors (raw counts), for the pocket sun."""
+        out = []
+        for s in self.sensors:
+            try:
+                out.append(float(s.light))
+            except OSError:
                 out.append(0.0)
         return out
 
@@ -55,6 +71,14 @@ class SimProximity:
 
     def person_angle(self) -> float:
         return 45 * math.sin((time.monotonic() - self.t0) * 0.4)
+
+    sim_light: str | None = None     # "left" / "center" / "right": a pretend flashlight
+
+    def read_light(self) -> list[float]:
+        vals = [2000.0, 2100.0, 2900.0]
+        if self.sim_light in ("left", "center", "right"):
+            vals[("left", "center", "right").index(self.sim_light)] *= 12
+        return vals
 
     def read(self) -> list[float]:
         base = 5.0

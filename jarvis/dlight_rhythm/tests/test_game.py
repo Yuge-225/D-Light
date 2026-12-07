@@ -379,3 +379,34 @@ class MonotonicClockTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DanceEventsTest(unittest.TestCase):
+    """play_round tells the flower what happens: start (beat 0, bpm), every hit, the end."""
+
+    def test_round_emits_start_hits_end(self):
+        rig = Rig(self)
+        got = []
+        inp = inputs.AutoPlayInput(rig.chart, rig.clock, 0.0)
+        r = rig.play(inp, on_event=lambda kind, **info: got.append((kind, info)))
+        kinds = [k for k, _ in got]
+        self.assertEqual(kinds[0], "start")
+        self.assertEqual(kinds[-1], "end")
+        self.assertEqual(kinds.count("hit"), 8)
+        start = got[0][1]
+        self.assertAlmostEqual(start["t0"], rig.music.t0 + rig.chart.audio_offset_s, places=3)
+        self.assertGreater(start["bpm"], 0)
+        hits = [i for k, i in got if k == "hit"]
+        self.assertEqual([h["combo"] for h in hits], list(range(1, 9)))
+        self.assertEqual(got[-1][1]["grade"], r.grade)
+
+    def test_a_broken_listener_does_not_stop_the_round(self):
+        rig = Rig(self)
+
+        def boom(kind, **info):
+            raise RuntimeError("flower is off")
+
+        inp = inputs.AutoPlayInput(rig.chart, rig.clock, 0.0)
+        with redirect_stdout(io.StringIO()):
+            r = rig.play(inp, on_event=boom)
+        self.assertEqual(r.grade, "S")

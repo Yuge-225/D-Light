@@ -201,6 +201,16 @@ def api_live_get():
     return jsonify({"now": time.time(), "points": pts})
 
 
+@app.get("/api/flashlight")
+def api_flashlight():
+    """The flower's three light sensors now (a flashlight shone at it: fun, never counted)."""
+    try:
+        with urllib.request.urlopen(FLOWER_URL + "/api/light", timeout=1.5) as r:
+            return jsonify(json.loads(r.read().decode()))
+    except (urllib.error.URLError, OSError, ValueError):
+        return jsonify({"ok": False, "error": "flower not reachable"})
+
+
 # --- demo -------------------------------------------------------------------------
 
 @app.post("/api/demo/flower")

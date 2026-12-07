@@ -1,4 +1,6 @@
-"""Animated faces for the 128 x 32 OLED, in a dramatic anime-hero style ("chuunibyou").
+"""Animated faces for the 128 x 32 OLED: big round emoji eyes that look around, like a
+giant cartoon emoji (the everyday moods), plus a few wilder ones for the flashlight,
+the rhythm game and eating sunlight.
 
 render(face, t, look) draws one frame on a 1-bit PIL image. t = seconds since the face
 was shown (each mood has its own little loop), look = -1 (left) .. 1 (right), where
@@ -6,16 +8,24 @@ the person is, or None (nobody: the eyes glance around now and then). Frames cha
 only a few times a second, so the OLED, which shares the I2C bus with the sensors and
 servos, is written only when the picture really changes (Face.tick in face.py).
 
-  neutral    brooding hero: sharp eyes, a sealed magic-circle eye that glints now and then
-  happy      AWAKENED: star pupils, energy bursting out, a grin with a fang
-  love       LIMIT BREAK: burning heart eyes, the words scroll past
-  sad        waterfall tears
-  sleepy     sealed... recharging (a battery fills, z z Z)
-  worried    gloom over the eyes, a menacing aura, sweat
-  surprised  lightning, shaking pin-prick pupils, !?
-  sulky      one eye shut, one glaring away, a flame of anger, "hmph"
-  eat_open / eat_shut   DEVOUR the sunlight: jagged jaws, sun motes sucked in, +1 SUN
+  neutral    round eyes looking at you (rolling around when nobody is there), a small smile
+  happy      ^ ^ eyes, a big open smile, rosy cheeks, sparkles (now and then wide-eyed)
+  love       heart eyes beating, little hearts floating up
+  sad        eyes looking down, brows up, a tear rolling down, a frown
+  sleepy     heavy lids drooping, a small "o", z z Z
+  worried    small darting pupils, brows up, a wobbly mouth, sweat
+  surprised  huge eyes with tiny pupils, an "O"
+  sulky      unimpressed: half-shut eyes to the side, a pout, "hmph"
+  eat_open / eat_shut   eating sunlight: shiny eyes on the food, sun motes into the mouth, +1 SUN
   blink      eyes shut
+  dazzled    a flashlight in the eyes: squeezed >_< eyes, rays from the side of the light
+  dizzy      the light went away: spiral eyes, little stars going round
+  groove     the rhythm game: ^ ^ eyes and a grin bouncing on the beat, notes flying
+  lightmeter the flashlight measured: a spinning sun, "x14" (times the room), about how
+             many lux, and three bars (left / center / right) with an arrow at the brightest
+
+breath (0..1, the head's breathing phase) moves the whole face 1 px with the head; beat
+(beats since the song started) times the groove face and the flashlight rays.
 """
 
 from __future__ import annotations
@@ -28,7 +38,8 @@ EYE_Y = 13
 MOUTH_Y = 27
 
 MOODS = ("neutral", "happy", "sad", "sleepy", "worried", "surprised", "blink",
-         "sulky", "eat_open", "eat_shut", "love")
+         "sulky", "eat_open", "eat_shut", "love", "dazzled", "dizzy", "groove", "lightmeter")
+BREATHES = ("neutral", "sad", "sleepy", "worried", "sulky", "blink")   # the rest have their own bounce
 
 
 # ---- timing helpers --------------------------------------------------------------------
@@ -55,15 +66,6 @@ def _on(t: float, hz: float) -> bool:
 
 # ---- parts -----------------------------------------------------------------------------
 
-def _sharp_eye(d, cx, cy, side, open_=1.0):
-    """An anime-hero eye: almond, slanted down toward the nose. side -1 = left eye, 1 = right."""
-    s = side
-    top = round(7 * open_)
-    pts = [(cx - 11 * s, cy - top + 2), (cx - 2 * s, cy - top - 1), (cx + 11 * s, cy - top + 4),
-           (cx + 9 * s, cy + 4), (cx - 8 * s, cy + 5)]
-    d.polygon(pts, fill=1)
-    return pts
-
 
 def _brow(d, cx, cy, side, angle=3, lift=0):
     """Thick brow, low at the nose end (determined). angle < 0 raises the nose end (worried)."""
@@ -71,29 +73,33 @@ def _brow(d, cx, cy, side, angle=3, lift=0):
     d.line((cx - 11 * s, cy - 10 - lift - angle, cx + 10 * s, cy - 10 - lift + angle), fill=1, width=2)
 
 
-def _slit(d, cx, cy, dx=0):
-    d.rectangle((cx + dx - 1, cy - 5, cx + dx + 1, cy + 4), fill=0)
+EMO_Y = 11                  # the round emoji eyes' centre
 
 
-def _magic_eye(d, cx, cy, t, dx=0):
-    """The sealed eye: a rune ring with a spinning mark inside the white."""
-    x = cx + dx
-    d.ellipse((x - 5, cy - 5, x + 5, cy + 5), fill=0)
-    d.ellipse((x - 3, cy - 3, x + 3, cy + 3), outline=1)
-    a = t * 4.0
-    for k in range(3):
-        ang = a + k * 2 * math.pi / 3
-        d.point((round(x + 4 * math.cos(ang)), round(cy + 4 * math.sin(ang))), fill=1)
-    d.point((x, cy), fill=1)
+def _eye(d, x, y, gx=0.0, gy=0.0, w=6, h=9, lid=0.0, small=False, sparkle=False):
+    """A big emoji eye. Normally a solid oval with a little shine that moves as a whole to
+    look (gx, gy: -1..1); small=True: a white oval with a tiny pupil (surprised, worried).
+    lid 0..1 closes it from the top (sleepy, unimpressed)."""
+    gx, gy = max(-1.0, min(1.0, gx)), max(-1.0, min(1.0, gy))
+    if small:
+        d.ellipse((x - w, y - h, x + w, y + h), fill=1)
+        px, py = round(x + gx * (w - 3)), round(y + gy * (h - 4))
+        d.ellipse((px - 2, py - 3, px + 2, py + 3), fill=0)
+    else:
+        x, y = round(x + gx * 5), round(y + gy * 2)
+        d.ellipse((x - w, y - h, x + w, y + h), fill=1)
+        d.ellipse((x - 3, y - 6, x - 1, y - 3), fill=0)          # the shine
+        if sparkle:
+            d.point([(x + 2, y + 4), (x + 3, y + 3)], fill=0)
+    if lid > 0:
+        edge = round(y - h + 2 * h * lid)
+        d.rectangle((x - w - 1, y - h - 1, x + w + 1, edge), fill=0)
+        d.line((x - w, edge, x + w, edge), fill=1, width=2)
 
 
-def _star(d, cx, cy, r, fill=0):
-    pts = []
-    for k in range(10):
-        rr = r if k % 2 == 0 else r * 0.45
-        a = -math.pi / 2 + k * math.pi / 5
-        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
-    d.polygon(pts, fill=fill)
+def _shut(d, x, y, w=7):
+    """A closed emoji eye: a soft curve."""
+    d.arc((x - w, y - 3, x + w, y + 5), 20, 160, fill=1, width=2)
 
 
 def _glint(d, cx, cy, r):
@@ -111,18 +117,6 @@ def _heart(d, cx, cy, s, fill=1):
     d.polygon([(cx - s, cy), (cx + s, cy), (cx, cy + s + 1)], fill=fill)
 
 
-def _flame(d, cx, base, h, t, seed=0.0):
-    """A flickering flame tip, `h` px tall, standing on y=base."""
-    wob = math.sin(t * 9 + seed) * 2
-    d.polygon([(cx - 4, base), (cx - 3, base - h * 0.5), (cx + wob, base - h), (cx + 3, base - h * 0.55),
-               (cx + 4, base)], fill=1)
-    d.polygon([(cx - 1, base), (cx + wob * 0.5, base - h * 0.5), (cx + 1, base)], fill=0)
-
-
-def _bolt(d, x, y, s=1):
-    d.line([(x, y), (x - 4 * s, y + 7), (x + 1 * s, y + 7), (x - 3 * s, y + 15)], fill=1, width=2)
-
-
 def _drop(d, x, y, s=2):
     d.polygon([(x, y - s - 2), (x - s, y), (x + s, y)], fill=1)
     d.ellipse((x - s, y - s, x + s, y + s), fill=1)
@@ -134,12 +128,6 @@ def _z(d, x, y, size):
     d.line((x, y + size, x + size, y + size), fill=1)
 
 
-def _vein(d, x, y, r):
-    """The anger mark: four bent strokes."""
-    for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-        d.line((x + dx * 1, y + dy * r, x + dx * r, y + dy * r, x + dx * r, y + dy * 1), fill=1)
-
-
 def _text(d, xy, s, right=False):
     """Text in Pillow's built-in font (its size differs between versions); right=True ends it
     at the right edge, so it never runs off the screen."""
@@ -149,22 +137,99 @@ def _text(d, xy, s, right=False):
     d.text((x, y), s, fill=1)
 
 
-def _burst(d, t, inner=40):
-    """Energy lines shooting out to the sides, moving outward."""
-    ph = (t * 6) % 1
-    cx, cy = W // 2, 15
-    for k, ang in enumerate((-160, -175, 170, 155, -20, -5, 10, 25)):
-        a = math.radians(ang)
-        r0 = inner + ((ph + k * 0.37) % 1) * 18
-        r1 = r0 + 6 + (k % 3) * 3
-        d.line((cx + r0 * math.cos(a), cy + r0 * math.sin(a) * 0.45,
-                cx + r1 * math.cos(a), cy + r1 * math.sin(a) * 0.45), fill=1)
-
-
 # ---- the faces -------------------------------------------------------------------------
 
-def render(face: str, t: float = 0.0, look: float | None = None, img=None):
-    """One frame of `face` at time t (s since it was shown). look: -1..1 or None (nobody)."""
+def _spiral(d, cx, cy, r, turn):
+    pts = []
+    for k in range(28):
+        a = turn + k * 0.45
+        rr = r * k / 27
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    d.line(pts, fill=1, width=1)
+
+
+def _note(d, x, y):
+    d.ellipse((x - 2, y - 1, x + 1, y + 2), fill=1)
+    d.line((x + 1, y + 1, x + 1, y - 6), fill=1)
+    d.line((x + 1, y - 6, x + 4, y - 4), fill=1)
+
+
+def render(face: str, t: float = 0.0, look: float | None = None, img=None,
+           breath: float | None = None, beat: float | None = None, side: str | None = None,
+           meter: dict | None = None):
+    """One frame of `face` at time t (s since it was shown). look: -1..1 or None (nobody).
+    breath: 0..1 phase of the head's breathing; beat: beats since the song began;
+    side: "left" / "center" / "right", where a light comes from (dazzled);
+    meter: PocketSun.info() (lightmeter)."""
+    if face == "lightmeter":
+        return _lightmeter(meter or {}, t, img)
+    img = _render(face, t, look, img, beat, side)
+    if breath is not None and face in BREATHES:
+        dy = -round(1 - math.sin(2 * math.pi * breath))   # 0..2 px down as the head sinks (breathe_offset)
+        if dy:
+            from PIL import ImageChops
+            img = ImageChops.offset(img, 0, -dy)
+            from PIL import ImageDraw
+            d = ImageDraw.Draw(img)
+            if dy > 0:
+                d.rectangle((0, H - dy, W, H), fill=0)
+            else:
+                d.rectangle((0, 0, W, -dy - 1), fill=0)
+    return img
+
+
+def _fmt_lux(v: float) -> str:
+    return f"{v / 1000:.1f}k" if v >= 1000 else f"{v:.0f}"
+
+
+def _big(img, xy, s, scale=2):
+    """Text in the built-in font, drawn `scale` times bigger (pixel-doubled)."""
+    from PIL import Image, ImageDraw
+    tmp = Image.new("1", (6 * len(s) + 4, 12))
+    ImageDraw.Draw(tmp).text((0, 0), s, fill=1)
+    box = tmp.getbbox()
+    if not box:
+        return 0
+    tmp = tmp.crop((0, box[1], box[2], box[3]))
+    tmp = tmp.resize((tmp.width * scale, tmp.height * scale))
+    img.paste(tmp, xy)
+    return tmp.width
+
+
+def _lightmeter(m: dict, t: float, img=None):
+    from PIL import Image, ImageDraw
+    if img is None:
+        img = Image.new("1", (W, H))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, W, H), fill=0)
+    # a sun that spins
+    sx, sy = 13, 15
+    d.ellipse((sx - 5, sy - 5, sx + 5, sy + 5), fill=1)
+    for k in range(8):
+        a = t * 2.5 + k * math.pi / 4
+        r0, r1 = 8, 11 if k % 2 == 0 else 10
+        d.line((sx + r0 * math.cos(a), sy + r0 * math.sin(a), sx + r1 * math.cos(a), sy + r1 * math.sin(a)), fill=1)
+    # how many times the room, about how many lux
+    ratio = float(m.get("ratio") or 1.0)
+    w = _big(img, (29, 1), f"x{ratio:.0f}" if ratio >= 10 else f"x{ratio:.1f}")
+    d.text((29 + w + 3, 1), "room", fill=1)
+    d.text((29, 20), f"~{_fmt_lux(float(m.get('lux') or 0))} lux", fill=1)
+    # three bars: left, center, right; an arrow under the brightest
+    sensors = m.get("sensors") or []
+    side = m.get("side")
+    for i, sn in enumerate(sensors[:3]):
+        x0 = 95 + i * 11
+        r = max(1.0, float(sn.get("ratio") or 1.0))
+        h = min(24, round(24 * math.log10(r) / math.log10(30)))   # x30 fills it
+        d.rectangle((x0, 1, x0 + 8, 25), outline=1)
+        if h > 0:
+            d.rectangle((x0, 25 - h, x0 + 8, 25), fill=1)
+        if sn.get("name") == side and _on(t, 3):
+            d.polygon([(x0 + 4, 27), (x0 + 1, 31), (x0 + 7, 31)], fill=1)
+    return img
+
+
+def _render(face, t, look, img, beat, side):
     from PIL import Image, ImageDraw
     if img is None:
         img = Image.new("1", (W, H))
@@ -172,135 +237,155 @@ def render(face: str, t: float = 0.0, look: float | None = None, img=None):
     d.rectangle((0, 0, W, H), fill=0)
     cx = W // 2
     gaze = look if look is not None else _glance(t)
-    px = round(gaze * 4)                       # pupils move inside the eye
     lx, rx = cx - EYE_DX, cx + EYE_DX
     face = face if face in MOODS else "neutral"
 
-    if face in ("neutral", "blink"):
+    gy = 0.0 if look is not None else 0.35 * math.sin(t * 0.9)   # nobody: the eyes roll around a little
+    ey = EMO_Y
+
+    if face in ("neutral", "blink"):           # big round eyes, a small smile
         shut = face == "blink" or _blinking(t)
-        for x, side in ((lx, -1), (rx, 1)):
-            _brow(d, x, EYE_Y, side, angle=3)
-            if shut:
-                d.line((x - 11 * side, EYE_Y + 1, x + 10 * side, EYE_Y + 3), fill=1, width=2)
-            else:
-                _sharp_eye(d, x, EYE_Y, side)
-                if side < 0:
-                    _slit(d, x, EYE_Y, px)
-                else:
-                    _magic_eye(d, x, EYE_Y, t, px)
-        d.line((cx - 5, MOUTH_Y, cx + 5, MOUTH_Y - 2), fill=1, width=2)          # smirk
-        if face == "neutral" and not shut and (t % 6.0) < 0.5:                 # the sealed eye glints
-            _glint(d, rx + 12, EYE_Y - 8, 4 if (t % 6.0) < 0.25 else 2)
-        if face == "neutral" and 6.0 < (t % 12.0) < 7.5:                       # a dark murmur
-            _text(d, (0, 20), "...", right=True)
-
-    elif face == "happy":                      # AWAKENED
-        bob = -1 if _on(t, 2.5) else 0
-        for x, side in ((lx, -1), (rx, 1)):
-            _brow(d, x, EYE_Y + bob, side, angle=4, lift=1)
-            _sharp_eye(d, x, EYE_Y + bob, side)
-            _star(d, x + px, EYE_Y + bob, 5 if _on(t, 3) else 4, fill=0)
-        d.chord((cx - 10, MOUTH_Y - 8 + bob, cx + 10, MOUTH_Y + 4 + bob), 0, 180, fill=1)
-        d.polygon([(cx + 4, MOUTH_Y - 2 + bob), (cx + 8, MOUTH_Y - 2 + bob), (cx + 6, MOUTH_Y + 1 + bob)], fill=0)  # fang
-        _burst(d, t, inner=46)
-        if (t % 3.0) < 1.6:
-            _text(d, (1, 0), "SUN")
-            _text(d, (0, 21), "POWER", right=True)
-
-    elif face == "love":                       # LIMIT BREAK
-        s = 8 if _on(t, 2) else 9
         for x in (lx, rx):
-            _heart(d, x, EYE_Y - 2, s)
-        for k, fx in enumerate((6, 14, W - 15, W - 7)):      # a burning aura
-            _flame(d, fx, H - 1, 10 + 3 * ((k + int(t * 4)) % 2), t, seed=k)
-        d.chord((cx - 8, MOUTH_Y - 8, cx + 8, MOUTH_Y + 3), 0, 180, fill=1)
-        if (t % 3.0) < 1.8:
-            _text(d, (1, 0), "LIMIT")
-            _text(d, (0, 0), "BREAK!", right=True)
+            if shut:
+                _shut(d, x, ey)
+            else:
+                _eye(d, x, ey, gaze, gy)
+        d.arc((cx - 9, MOUTH_Y - 8, cx + 9, MOUTH_Y + 2), 30, 150, fill=1, width=2)
 
-    elif face == "sad":                        # waterfall tears
+    elif face == "happy":                      # ^ ^ and a big open smile, bouncing
+        bob = -1 if _on(t, 2.5) else 0
+        if (t % 5.0) < 3.6:
+            for x in (lx, rx):
+                d.arc((x - 7, ey - 4 + bob, x + 7, ey + 8 + bob), 200, 340, fill=1, width=3)
+        else:                                  # now and then: wide open, sparkling
+            for x in (lx, rx):
+                _eye(d, x, ey + bob, gaze, -0.3, sparkle=True)
+        d.chord((cx - 8, MOUTH_Y - 7 + bob, cx + 8, MOUTH_Y + 4 + bob), 0, 180, fill=1)
+        d.chord((cx - 4, MOUTH_Y - 1 + bob, cx + 4, MOUTH_Y + 4 + bob), 180, 360, fill=0)   # tongue line
+        for x in (lx - 12, rx + 12):           # rosy cheeks
+            d.point([(x - 2, ey + 9), (x, ey + 10), (x + 2, ey + 9)], fill=1)
+        for i, (gx_, gy_) in enumerate(((10, 6), (W - 11, 8), (16, 24), (W - 17, 22))):
+            if (int(t * 3) + i) % 4 == 0:
+                _glint(d, gx_, gy_, 3)
+
+    elif face == "love":                       # heart eyes beating, hearts floating up
+        s_ = 8 if _on(t, 2) else 9
+        for x in (lx, rx):
+            _heart(d, x, ey - 1, s_)
+        d.chord((cx - 7, MOUTH_Y - 6, cx + 7, MOUTH_Y + 3), 0, 180, fill=1)
+        for i in range(3):
+            k = ((t * 0.45) + i / 3) % 1
+            hx = 10 + i * 6 if i % 2 == 0 else W - 12 - i * 3
+            _heart(d, hx, round(28 - 26 * k), 3)
+
+    elif face == "sad":                        # eyes looking down, a tear rolling, a frown
         for x, side in ((lx, -1), (rx, 1)):
-            d.line((x - 10 * side, EYE_Y - 9, x + 9 * side, EYE_Y - 6), fill=1, width=2)    # brow up at the nose
             if _blinking(t, every=4.5):
-                d.line((x - 9, EYE_Y + 2, x + 9, EYE_Y + 2), fill=1, width=2)
-            else:                              # squeezed > <
-                d.line([(x - 8 * side, EYE_Y - 3), (x + 6 * side, EYE_Y + 1), (x - 8 * side, EYE_Y + 5)],
-                       fill=1, width=2)
-            sx = x + 7 * side                  # the stream
-            d.line((sx, EYE_Y + 5, sx, H), fill=1, width=3)
-            ph = int(t * 8) % 4
-            for y in range(EYE_Y + 6 + ph, H, 4):
-                d.point((sx, y), fill=0)
-            d.point([(sx - 3, H - 2 - ph % 2), (sx + 3, H - 3 + ph % 2)], fill=1)    # splash
-        jig = 1 if _on(t, 4) else 0
-        d.line([(cx - 7, MOUTH_Y + 2), (cx - 3, MOUTH_Y - jig), (cx, MOUTH_Y + 1), (cx + 3, MOUTH_Y - 1 + jig),
-                (cx + 7, MOUTH_Y + 2)], fill=1, width=2)
+                _shut(d, x, ey)
+            else:
+                _eye(d, x, ey, gaze * 0.5, 0.8, h=9)
+            d.line((x - 8 * side, ey - 9, x + 5 * side, ey - 12), fill=1, width=2)   # brows up at the nose
+        k = (t % 2.0) / 2.0                    # a tear: forms, falls, again
+        tx, ty = rx + 9, round(ey + 2 + 16 * k * k)
+        _drop(d, tx, ty, 2 if k > 0.2 else 1)
+        d.arc((cx - 8, MOUTH_Y - 2, cx + 8, MOUTH_Y + 8), 210, 330, fill=1, width=2)
 
-    elif face == "sleepy":                     # sealed... recharging
-        for x, side in ((lx, -1), (rx, 1)):
-            d.line((x - 10 * side, EYE_Y + 3, x + 9 * side, EYE_Y + 4), fill=1, width=2)
-            d.line((x - 9 * side, EYE_Y - 6, x + 9 * side, EYE_Y - 5), fill=1)
-        d.ellipse((cx - 2, MOUTH_Y - 3, cx + 2, MOUTH_Y + 1), outline=1)
-        bx, by = 4, 10                         # battery
-        d.rectangle((bx, by, bx + 16, by + 8), outline=1)
-        d.rectangle((bx + 17, by + 2, bx + 18, by + 6), fill=1)
-        lvl = int(t * 1.5) % 5
-        for k in range(lvl):
-            d.rectangle((bx + 2 + k * 3, by + 2, bx + 3 + k * 3, by + 6), fill=1)
-        if (t % 4.0) < 2.0:
-            _text(d, (1, 21), "CHARGE")
+    elif face == "sleepy":                     # heavy lids drooping, a small "o", z z Z
+        droop = 0.55 + 0.25 * (0.5 + 0.5 * math.sin(t * 1.3))
+        for x in (lx, rx):
+            _eye(d, x, ey, 0, 0.6, lid=droop)
+        r = 2 + (1 if _on(t, 0.6) else 0)
+        d.ellipse((cx - r, MOUTH_Y - r, cx + r, MOUTH_Y + r), outline=1)
         for i in range(3):                     # z z Z
             k = ((t * 0.5) + i / 3) % 1
             size = 3 + i * 2
-            _z(d, round(W - 28 + 12 * k + i * 2), round(26 - 24 * k - size), size)
+            _z(d, round(W - 26 + 10 * k + i * 2), round(26 - 24 * k - size), size)
 
-    elif face == "worried":                    # gloom + menacing aura
-        jit = 1 if _on(t, 3) else 0
+    elif face == "worried":                    # small pupils darting, brows up, a wobbly mouth, sweat
         for x, side in ((lx, -1), (rx, 1)):
-            _brow(d, x + jit, EYE_Y, side, angle=-3)
             if _blinking(t, every=2.9):
-                d.line((x - 8, EYE_Y + 2, x + 8, EYE_Y + 2), fill=1, width=2)
+                _shut(d, x, ey)
             else:
-                d.ellipse((x - 6 + jit, EYE_Y - 4, x + 6 + jit, EYE_Y + 6), outline=1, width=2)
-                d.point((x + jit + px // 2, EYE_Y + 1), fill=1)
-        for x in range(lx - 12, rx + 13, 3):   # the shadow over the eyes
-            d.line((x, 0, x, 3 + (x // 3) % 2), fill=1)
+                _eye(d, x, ey, gaze + (0.4 if _on(t, 1.2) else -0.4), 0.0, small=True)
+            d.line((x - 7 * side, ey - 10, x + 6 * side, ey - 12), fill=1, width=2)
         ph = int(t * 4) % 2
-        d.line([(cx - 9 + i * 3, MOUTH_Y + (1 if (i + ph) % 2 else -1)) for i in range(7)], fill=1)
-        for k, ax in enumerate((6, W - 10)):   # aura squiggles rising
-            y = 28 - ((t * 14 + k * 9) % 22)
-            d.line([(ax, y), (ax + 3, y - 2), (ax, y - 4), (ax + 3, y - 6)], fill=1)
-        _drop(d, rx + 15, round(6 + 8 * ((t % 1.6) / 1.6)), 2)
+        d.line([(cx - 7 + i * 2, MOUTH_Y + (1 if (i + ph) % 2 else -1)) for i in range(8)], fill=1)
+        _drop(d, rx + 13, round(2 + 8 * ((t % 1.6) / 1.6)), 2)
 
-    elif face == "surprised":                  # shock
-        shake = (1 if _on(t, 6) else -1) if t < 1.5 else 0
+    elif face == "surprised":                  # huge round eyes, tiny pupils, an "O"
+        shake = (1 if _on(t, 6) else -1) if t < 1.2 else 0
+        grow = 1 if t < 0.3 else 0
         for x in (lx, rx):
-            d.ellipse((x - 9 + shake, EYE_Y - 8, x + 9 + shake, EYE_Y + 8), fill=1)
-            d.ellipse((x - 1 + shake, EYE_Y - 1, x + 1 + shake, EYE_Y + 1), fill=0)   # pin-prick pupils
+            _eye(d, x + shake, ey, gaze * 0.4, 0, w=8 + grow, h=11, small=True)
         d.ellipse((cx - 3, MOUTH_Y - 4, cx + 3, MOUTH_Y + 4), outline=1, width=2)
         if _on(t, 3):
-            _bolt(d, 14, 2)
-            _bolt(d, W - 10, 2)
-        _text(d, (0, 0), "!?", right=True)
+            _glint(d, 12, 6, 3)
+            _glint(d, W - 13, 6, 3)
 
-    elif face == "sulky":                      # one eye shut, one glaring away, a flame of anger
-        away = -6
-        d.line((lx + away - 10, EYE_Y + 2, lx + away + 9, EYE_Y + 4), fill=1, width=2)   # shut
-        _brow(d, lx + away, EYE_Y, -1, angle=4)
-        _sharp_eye(d, rx + away, EYE_Y + 1, 1, open_=0.6)
-        _slit(d, rx + away, EYE_Y + 1, -5)
-        _brow(d, rx + away, EYE_Y, 1, angle=4)
-        d.line((cx - 9 + away, MOUTH_Y + 1, cx + 1 + away, MOUTH_Y - 1), fill=1, width=2)
-        _vein(d, W - 14, 7, 5 if _on(t, 1.5) else 4)
-        _flame(d, W - 30, 14, 9, t)
+    elif face == "sulky":                      # unimpressed: half lids, eyes to the side, a pout
+        for x in (lx, rx):
+            _eye(d, x, ey + 1, -0.9 if (t % 6.0) < 4.5 else 0.9, 0.3, lid=0.5)
+        pout = 1 if _on(t, 1.0) else 0
+        d.line((cx - 6, MOUTH_Y + pout, cx + 6, MOUTH_Y - 1), fill=1, width=2)
         if (t % 3.0) < 1.5:
             _text(d, (0, 21), "hmph", right=True)
 
+    elif face == "dazzled":                    # a flashlight in the eyes
+        wob = 1 if _on(t, 5) else 0
+        for x, side_ in ((lx, -1), (rx, 1)):  # >_<
+            d.line([(x - 8 * side_, EYE_Y - 4 + wob), (x + 5 * side_, EYE_Y + 1), (x - 8 * side_, EYE_Y + 6 - wob)],
+                   fill=1, width=3)
+            d.line((x - 10 * side_, EYE_Y - 9, x + 9 * side_, EYE_Y - 11), fill=1, width=2)
+        d.chord((cx - 6, MOUTH_Y - 5, cx + 6, MOUTH_Y + 3), 0, 180, fill=1)       # a startled grin
+        src = {"left": 0, "right": W - 1}.get(side or "", None)
+        k = (t * 4) % 1
+        if src is None:                        # from the front: rays from the top
+            for i in range(6):
+                x = 8 + i * 22
+                d.line((x, 0, x + 3, round(3 + 5 * ((k + i / 6) % 1))), fill=1)
+        else:                                  # rays fanning from that side
+            for i in range(5):
+                y = 3 + i * 6
+                ln = 6 + round(10 * ((k + i / 5) % 1))
+                x1 = src + (ln if src == 0 else -ln)
+                d.line((src, y, x1, y + (i - 2)), fill=1)
+        for i, (sx, sy) in enumerate(((cx - 34, 4), (cx + 34, 5), (cx, 2))):
+            if (int(t * 6) + i) % 3 == 0:
+                _glint(d, sx, sy, 3)
+        _text(d, (0, 21), "!!", right=side == "right") if side else None
+
+    elif face == "dizzy":                      # the light went away
+        turn = t * 7
+        for x in (lx, rx):
+            _spiral(d, x, EYE_Y, 8, turn)
+        d.line([(cx - 7, MOUTH_Y), (cx - 3, MOUTH_Y - 2), (cx + 1, MOUTH_Y), (cx + 5, MOUTH_Y - 2)], fill=1, width=2)
+        for i in range(3):                     # little stars going round the head
+            a = t * 4 + i * 2.1
+            _sparkle_small = (round(cx + 50 * math.cos(a)), round(7 + 4 * math.sin(a)))
+            _glint(d, *_sparkle_small, 2)
+
+    elif face == "groove":                     # the rhythm game: bounce on the beat
+        b = beat if beat is not None else t * 2.2
+        ph = b % 1
+        hop = -2 if ph < 0.25 else (-1 if ph < 0.45 else 0)
+        tilt = 1 if int(b) % 2 else -1
+        for x, side_ in ((lx, -1), (rx, 1)):
+            _brow(d, x, EYE_Y + hop, side_, angle=4, lift=1)
+            d.arc((x - 9, EYE_Y - 5 + hop + tilt * side_, x + 9, EYE_Y + 11 + hop + tilt * side_),
+                  200, 340, fill=1, width=3)
+        d.chord((cx - 9, MOUTH_Y - 8 + hop, cx + 9, MOUTH_Y + 4 + hop), 0, 180, fill=1)
+        d.polygon([(cx + 3, MOUTH_Y - 2 + hop), (cx + 7, MOUTH_Y - 2 + hop), (cx + 5, MOUTH_Y + 1 + hop)], fill=0)
+        for i in range(3):                     # music notes flying out to the beat
+            k = (b * 0.5 + i / 3) % 1
+            sx = 10 + i * 4 if i % 2 == 0 else W - 14 - i * 4
+            _note(d, sx, round(28 - 22 * k))
+        if ph < 0.18:                          # a flash on every beat
+            _glint(d, 4, 4, 3)
+            _glint(d, W - 5, 4, 3)
+
     elif face in ("eat_open", "eat_shut"):     # DEVOUR the sunlight
-        for x, side in ((lx, -1), (rx, 1)):
-            _brow(d, x, EYE_Y, side, angle=4)
-            _sharp_eye(d, x, EYE_Y, side, open_=0.8)
-            _star(d, x, EYE_Y, 4, fill=0)
+        for x in (lx, rx):
+            _eye(d, x, ey, 0, 0.9, sparkle=True)
         if face == "eat_open":
             d.rectangle((cx - 9, MOUTH_Y - 5, cx + 9, MOUTH_Y + 4), fill=1)
             teeth = [(cx - 8 + i * 4, MOUTH_Y - 4 + (i % 2) * 3) for i in range(5)]

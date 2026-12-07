@@ -29,6 +29,7 @@ import os
 import signal
 import stat
 import queue
+import random
 import sys
 import threading
 import time
@@ -45,10 +46,18 @@ from .hw.voice import Voice
 from .logic import advice, forecast, replay
 from .logic.exposure import DaySummary, summarize
 from .logic.store import Store
+from . import dance as dancing
+from .hw.sfx import Sfx
+from .pocket_sun import LINES, LINES_FIRST, PocketSun, pan_for
 from .tracker import Tracker
 
 LOOP_HZ = 20
 HELP = "Commands: m | promise [N] | t | h <kind> | n | [ ] | r | p | b | w | s | q"
+
+
+def motions_faces():
+    """Faces worth going back to after a dance."""
+    return ("neutral", "happy", "sad", "sleepy", "worried", "sulky")
 
 
 class Sunflower:
@@ -64,6 +73,20 @@ class Sunflower:
         self.voice = Voice(sim=sim)
         self.prox = SimProximity() if sim else RealProximity()
         self.tracker = Tracker()
+        self.pocket = PocketSun()
+        self._light_next = 0.0
+        self._pocket_talked = -1e9
+        self._pocket_first = True
+        self._pocket_face: str | None = None        # face to go back to when the light is gone
+        self._light_since = 0.0                     # when the flashlight came on
+        self._dizzy_until = 0.0                     # the light went away: dizzy until then
+        self._light_target: float | None = None     # the light moved: the pan the head glides to
+        self._light_last = 0.0
+        self.sfx = Sfx(sim=sim)
+        self.dance: dancing.Dance | None = None     # jarvis's rhythm game is playing
+        self._dance_flash_until = 0.0               # a miss: a quick surprised face
+        self._dance_face: str | None = None
+        self._gesture_next = time.monotonic() + random.uniform(*C.IDLE_GESTURE_S)
         self.store = store or Store()
         self.events: queue.Queue = queue.Queue()
 
@@ -331,7 +354,9 @@ class Sunflower:
         if not parts:
             return
         cmd, arg = parts[0], (parts[1] if len(parts) > 1 else "")
-        if cmd == "m":
+        if cmd == "sun" and hasattr(self.prox, "sim_light"):   # --sim: a pretend flashlight
+            self.prox.sim_light = arg if arg in ("left", "center", "right") else None
+        elif cmd == "m":
             self.do_morning()
         elif cmd == "promise":
             if arg.isdigit():
@@ -386,6 +411,8 @@ class Sunflower:
 
     # ---- main loop -----------------------------------------------------------
     def run(self):
+        if C.RHYTHM_PORT:
+            dancing.listen(self.events.put)
         self.tracker.calibrate([self.prox.read() for _ in range(10)])
         self.face.show("neutral")
         self.head.move(pan=0, lift=self.rest_lift, duration=1.0)
@@ -424,6 +451,8 @@ class Sunflower:
                     elif kind == "promise_ask":       # from the laptop app: choose on the knob
                         self.mode, self.review_offset = "idle", 0
                         self.start_promise()
+                    elif kind == "rhythm":            # jarvis's rhythm game (UDP, sunflower/dance.py)
+                        self.on_rhythm(val)
                     elif kind == "replay":            # from the laptop app
                         self.mode, self.review_offset = "idle", 0
                         self.replay_today()
@@ -461,8 +490,20 @@ class Sunflower:
             now = time.monotonic()
             was_present = self.tracker.present
             new_pan = self.tracker.update(self.prox.read(), now, dt, self.head.pan)
-            if self.mode == "idle":
+            if C.POCKET_SUN and now >= self._light_next:
+                self._light_next = now + C.POCKET_SUN_EVERY_S
+                ev = self.pocket.update(self.prox.read_light(), now)
+                if ev and (self.mode == "idle" or ev[0] == "end"):
+                    self.on_pocket_sun(*ev)
+            if self.mode == "idle" and self.pocket.side is None:
                 self.head.set(pan=new_pan, lift=self.rest_lift + motions.breathe_offset(now))
+            if self.mode == "rhythm":
+                self.dance_step(now)
+            elif self.mode == "idle":
+                self.light_step(now)
+                if (now >= self._gesture_next and self.pocket.side is None and not self._dizzy_until):
+                    self.idle_gesture()
+                    self._gesture_next = time.monotonic() + random.uniform(*C.IDLE_GESTURE_S)
             if self.tracker.present and not was_present and self.mode == "idle":
                 print("  [track] someone is here")
                 self._on_arrival()
@@ -476,7 +517,14 @@ class Sunflower:
                 if self.tracker.present:
                     look = C.FACE_LOOK_SIGN * max(-1.0, min(1.0, (self.tracker.target - self.head.pan) / 30))
                     look = round(look * 2) / 2            # 5 positions: fewer OLED writes
-                self.face.tick(now, look)
+                extra = {"side": self.pocket.side}
+                if self.face.current == "lightmeter":
+                    extra["meter"] = self.pocket.info()
+                if self.mode == "idle":
+                    extra["breath"] = (now % 4.0) / 4.0   # in step with motions.breathe_offset
+                if self.dance is not None:
+                    extra["beat"] = self.dance.beat(time.time())
+                self.face.tick(now, look, **extra)
             elif self.mode == "idle" and now - last_blink > 5 and self.face.current == "neutral" and not self.sim:
                 self.face.show("blink")
                 time.sleep(0.12)
@@ -485,6 +533,191 @@ class Sunflower:
 
             time.sleep(max(0.0, dt - (time.monotonic() - t0)))
         self.shutdown()
+
+    def on_pocket_sun(self, kind: str, side: str | None):
+        """A flashlight: startled, turn to it, dazzled, then powered up; dizzy when it goes.
+        It says (honestly) that it is not the sun. Nothing is recorded: only the badge's light counts."""
+        if kind == "end":
+            print("  [sun] the flashlight is gone")
+            self._light_target = None
+            if self.face.current in ("happy", "surprised", "dazzled", "lightmeter"):
+                self.face.show("dizzy")
+                self.sfx.play("boing")
+                self._dizzy_until = time.monotonic() + 1.8
+            else:
+                self._pocket_face = None
+            return
+        print(f"  [sun] flashlight on the {side} (fun, not counted)")
+        if kind == "start":
+            cur = self._card_face if self.face.current == "card" else self.face.current
+            self._pocket_face = cur if cur not in (None, "card", "blink", "dizzy", "lightmeter") else "neutral"
+            self._card_face = None                # a card on screen gives way to the light
+            self._dizzy_until = 0.0
+            self.face.show("surprised")
+            p0 = self.head.pan
+            for d in (3, -3, 0):                  # a small startled shake (small: the flower is top-heavy)
+                self.head.move(pan=p0 + d, duration=0.08)
+            self.head.move(pan=pan_for(side), lift=min(1.0, self.head.lift + 0.12), duration=0.5)
+            self.face.show("dazzled")
+            self.sfx.play("sparkle")
+            self._light_since = time.monotonic()
+            now = time.monotonic()
+            if now - self._pocket_talked > C.POCKET_SUN_TALK_S:
+                self._pocket_talked = now
+                line = LINES_FIRST if self._pocket_first else random.choice(LINES)
+                if self._pocket_first and self.pocket.ratio_now() >= 3:
+                    line += f" Still, that is {self.pocket.ratio_now():.0f} times brighter than my room!"
+                self._pocket_first = False
+                self.voice.say(line)
+        else:                                     # it moved: glide after it, happy and humming
+            if self._light_target is None:
+                self.sfx.play("hum")
+            self._light_target = max(-C.PAN_LIMIT_DEG, min(C.PAN_LIMIT_DEG, pan_for(side)))
+            self._light_last = time.monotonic()
+            self.face.show("groove")
+
+    def light_step(self, now: float):
+        """The flashlight's screens: LIGHT_FACE_S of face (squint, then happy), LIGHT_METER_S of
+        the light meter, round and round. When the light moves, the head glides after it
+        (slowly: the flower is top-heavy), humming with a happy face, then the round goes on."""
+        if self.pocket.side is not None and self._light_target is not None:
+            dt = max(0.0, min(0.2, now - self._light_last))
+            self._light_last = now
+            diff = self._light_target - self.head.pan
+            if abs(diff) <= 0.5:
+                self.head.set(pan=self._light_target)
+                self._light_target = None
+                self.face.show("happy")
+                self._light_since = now - 1.5        # go on from "happy" in the round
+            else:
+                speed = max(6.0, min(C.LIGHT_TURN_DEG_S, abs(diff) * 2.0))   # eases in at the end
+                step = min(abs(diff), speed * dt)
+                self.head.set(pan=self.head.pan + (step if diff > 0 else -step))
+            return
+        if self.pocket.side is not None:
+            el = now - self._light_since
+            if self.face.current in ("dazzled", "lightmeter", "happy"):
+                ph = el % (C.LIGHT_FACE_S + C.LIGHT_METER_S)
+                want = "dazzled" if ph < 1.5 else "happy" if ph < C.LIGHT_FACE_S else "lightmeter"
+                if self.face.current != want:
+                    self.face.show(want)
+        elif self._dizzy_until and now >= self._dizzy_until:
+            self._dizzy_until = 0.0
+            self.face.show(self._pocket_face or "neutral")
+            self._pocket_face = None
+
+    # ---- small gestures, so the flower is never quite still -------------------------------
+    def idle_gesture(self, which: str | None = None):
+        """One small, gentle gesture (small: the flower is top-heavy)."""
+        leaves = getattr(self, "leaves", None)
+        h = datetime.now().hour
+        options = ["look", "hum", "peek"]
+        if leaves is not None:
+            options += ["stretch", "wiggle"]
+        if h >= C.NIGHT_START_H or h < 7:
+            options += ["yawn", "yawn"]
+        which = which or random.choice(options)
+        before = self.face.current if self.face.current in ("neutral", "happy", "sad", "sleepy") else "neutral"
+        p0, l0 = self.head.pan, self.head.lift
+        print(f"  [idle] {which}")
+        if which == "look":                       # glance one way, then the other
+            for pan, look in ((p0 - 12, -1.0), (p0 + 12, 1.0), (p0, None)):
+                self.face.tick(time.monotonic() + 1, look)
+                self.head.move(pan=pan, duration=0.7)
+                time.sleep(0.0 if self.sim else 0.35)
+        elif which == "hum":                      # a little nod to a song only it hears
+            self.face.show("happy")
+            for _ in range(3):
+                self.head.move(lift=l0 - 0.04, duration=0.22)
+                self.head.move(lift=l0 + 0.02, duration=0.22)
+            self.head.move(lift=l0, duration=0.2)
+        elif which == "peek":                     # a curious tilt
+            self.face.show("surprised")
+            self.head.move(pan=p0 + random.choice((-8, 8)), lift=l0 + 0.05, duration=0.5)
+            time.sleep(0.0 if self.sim else 0.6)
+            self.head.move(pan=p0, lift=l0, duration=0.5)
+        elif which == "stretch":                  # leaves up, head up, and relax
+            self.face.show("happy")
+            self.head.move(lift=l0 + 0.06, duration=0.6)
+            leaves.wake()
+            self.head.move(lift=l0, duration=0.5)
+        elif which == "wiggle":
+            leaves.wave(side=random.choice(("left", "right")), times=1)
+        elif which == "yawn":
+            self.face.show("sleepy")
+            self.head.move(lift=l0 - 0.06, duration=1.2)
+            time.sleep(0.0 if self.sim else 0.8)
+            self.head.move(lift=l0, duration=0.8)
+        self.face.show(before)
+
+    # ---- dancing with jarvis's rhythm game ------------------------------------------------
+    def on_rhythm(self, ev: dict):
+        kind = ev["ev"]
+        if kind == "start":
+            if self.mode not in ("idle", "rhythm"):
+                print("  [dance] a round started, but the flower is busy: not dancing")
+                return
+            if self.mode == "idle":
+                self._dance_face = self.face.current if self.face.current in motions_faces() else "neutral"
+            self.mode = "rhythm"
+            self.dance = dancing.Dance(ev["t0"], ev["bpm"], ev["duration_s"], self.rest_lift)
+            self.head.move(pan=0, lift=self.rest_lift, duration=0.5)
+            self.face.show("groove")
+            print(f"  [dance] jarvis plays {ev.get('title', 'a song')!r} at {ev['bpm']:.0f} bpm: dancing")
+        elif kind == "hit" and self.dance is not None:
+            now = time.time()
+            self.dance.hit(ev["verdict"], ev["combo"], now)
+            if C.RHYTHM_SOUNDS:
+                if ev["verdict"] != "miss" and ev["combo"] and ev["combo"] % 10 == 0:
+                    self.sfx.play("combo")
+                else:
+                    self.sfx.play(ev["verdict"])
+            if ev["verdict"] == "miss":
+                self.face.show("surprised")
+                self._dance_flash_until = time.monotonic() + 0.35
+        elif kind == "end" and self.dance is not None:
+            self.end_dance(ev.get("grade"), bool(ev.get("aborted")))
+
+    def dance_step(self, now: float):
+        d = self.dance
+        if d is None:
+            self.mode = "idle"
+            return
+        wall = time.time()
+        if d.over(wall):
+            print("  [dance] no end from jarvis: stopping")
+            self.end_dance(None, True)
+            return
+        pan, lift, left, right = d.pose(wall)
+        self.head.set(pan=pan, lift=lift)
+        leaves = getattr(self, "leaves", None)
+        if leaves is not None:
+            leaves.place(left, right)
+        if self._dance_flash_until and now >= self._dance_flash_until:
+            self._dance_flash_until = 0.0
+            self.face.show("groove")
+
+    def end_dance(self, grade: str | None, aborted: bool):
+        print(f"  [dance] round over: grade {grade or '-'}{' (stopped early)' if aborted else ''}")
+        self.dance = None
+        self.mode = "idle"
+        self.head.move(pan=0, lift=self.rest_lift, duration=0.6)
+        leaves = getattr(self, "leaves", None)
+        if not aborted and grade in ("S", "A"):
+            self.face.show("love")
+            self.sfx.play("fanfare")
+            if leaves is not None:
+                leaves.happy(times=2)
+        elif not aborted and grade == "B":
+            self.face.show("happy")
+            self.sfx.play("combo")
+            if leaves is not None:
+                leaves.settle()
+        else:
+            self.face.show(self._dance_face or "neutral")
+            if leaves is not None:
+                leaves.settle()
+        self._dance_face = None
 
     def _on_arrival(self):
         """Clock-based routine: greet in the morning, give advice at night."""
@@ -502,6 +735,9 @@ class Sunflower:
                 self._card_face = None
             return
         if not C.OLED_CARD_EVERY_S or self.mode != "idle" or now < self._card_next:
+            return
+        if self.pocket.side is not None or self._light_target is not None or self._dizzy_until:
+            self._card_next = now + C.OLED_CARD_S   # playing with a flashlight: no card now
             return
         self._card_next = now + C.OLED_CARD_EVERY_S
         if self.face.current in (None, "card", "blink") or self.face.current.startswith("review"):
@@ -544,7 +780,7 @@ class Sunflower:
                 "badge_docked": self.badge_docked, "badge": self.badge_info, "transfer": self.transfer,
                 "demo_day": self.store.get_day(day).get("demo"),
                 "today": s.to_dict() if s else None,
-                "week": week, "replay": self.replay_state}
+                "week": week, "replay": self.replay_state, "flashlight": self.pocket.info()}
 
     def api_today(self) -> dict:
         day = self.today()
@@ -582,7 +818,7 @@ def main(argv=None):
     if not args.no_server:
         try:
             sync_server.start(flower.store, lambda day: flower.events.put(("sync", day)),
-                              state=flower.api_state, today=flower.api_today,
+                              state=flower.api_state, today=flower.api_today, light=flower.pocket.info,
                               command=lambda kind, val=None: flower.events.put((kind, val)))
             print(f"[sync] listening on port {C.SYNC_PORT}")
         except OSError as e:

@@ -129,6 +129,17 @@
   .chat .you { align-self: flex-end; background: #f1e7cf; border-bottom-right-radius: 4px; }
   .chat .fl { align-self: flex-start; background: #fff3c4; border: 1px solid #f3d98a; border-bottom-left-radius: 4px; }
   .empty { color: var(--muted); font-size: 13px; padding: 10px 0; }
+  /* ---------- flashlight (the flower's three sensors) ---------- */
+  .fl-row { display: flex; align-items: flex-end; gap: 22px; flex-wrap: wrap; }
+  .fl-bars { display: flex; gap: 14px; align-items: flex-end; margin-left: auto; }
+  .fl-bar { width: 54px; text-align: center; font: 11px var(--mono); color: var(--muted); }
+  .fl-bar .tube { height: 90px; border: 1px solid var(--line); border-radius: 10px; background: #f8f1df; position: relative; overflow: hidden; }
+  .fl-bar .tube i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(0deg, var(--sun-deep), #ffe58a); transition: height .35s; }
+  .fl-bar.win .tube { border-color: var(--sun-deep); box-shadow: 0 0 14px rgba(245,184,46,.8); }
+  .fl-bar.win b { color: var(--ink); }
+  .fl-bar b { display: block; font: 700 13px var(--mono); margin-top: 4px; color: var(--muted); }
+  #flCard.lit { background: radial-gradient(circle at 15% 30%, #fff1b8, var(--card) 60%); border-color: var(--sun); }
+  #flBig.lit { color: var(--sun-deep); }
   /* ---------- today's story ---------- */
   .story-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
   .story-head h2 { margin: 0; }
@@ -233,6 +244,20 @@
         <div class="peak" id="livePeak"></div>
       </div>
       <canvas id="liveChart"></canvas>
+    </div>
+
+    <div class="card wide" id="flCard">
+      <div class="live-head"><h2>Flashlight on the flower<span class="live-dot" id="flDot"></span></h2>
+        <span class="note" id="flNote">Shine a phone flashlight at the flower: its three sensors see how bright, and from where.</span></div>
+      <div class="fl-row">
+        <div>
+          <div class="big" id="flBig">– <small>× room</small></div>
+          <div class="note" id="flLux"></div>
+          <div class="note" id="flPeak"></div>
+        </div>
+        <div class="fl-bars" id="flBars"></div>
+      </div>
+      <div class="note" style="margin-top:8px">Just for fun: a flashlight is not the sun, so it never counts toward today's goal. Only the badge's light does.</div>
     </div>
 
     <div class="card">
@@ -559,6 +584,32 @@ function drawLive() {
 }
 setInterval(pollLive, 400);
 setInterval(drawLive, 1000 / 20);
+
+// ---------------------------------------------------------------------------
+// Flashlight: the flower's three VCNL4040s (flower /api/light, via /api/flashlight)
+// ---------------------------------------------------------------------------
+const SIDE_WORD = {left: 'on its left', center: 'in front of it', right: 'on its right'};
+async function pollFlashlight() {
+  if (MOCK || document.hidden) return;
+  let f;
+  try { f = await (await fetch('api/flashlight', {cache: 'no-store'})).json(); } catch (e) { return; }
+  $('flDot').classList.toggle('on', !!f.lit);
+  $('flCard').classList.toggle('lit', !!f.lit);
+  $('flBig').classList.toggle('lit', !!f.lit);
+  if (!f.ok) { $('flNote').textContent = 'The flower is not answering.'; $('flBars').innerHTML = ''; return; }
+  const r = f.ratio || 1;
+  $('flBig').innerHTML = `×${r >= 10 ? r.toFixed(0) : r.toFixed(1)} <small>the room</small>`;
+  $('flLux').textContent = `brightest sensor ≈ ${fmtLux(f.lux || 0)} lux`;
+  $('flPeak').textContent = f.lit && f.peak ? `strongest this time: ×${f.peak.toFixed(1)}` : '';
+  $('flNote').textContent = f.lit ? `Flashlight ${SIDE_WORD[f.side] || ''}! The flower turns to it.`
+                                  : 'No flashlight. Shine one at the flower: its three sensors see how bright, and from where.';
+  $('flBars').innerHTML = (f.sensors || []).map(s => {
+    const h = Math.min(100, Math.max(0, 100 * Math.log10(Math.max(1, s.ratio)) / Math.log10(30)));
+    return `<div class="fl-bar${f.lit && s.name === f.side ? ' win' : ''}"><div class="tube"><i style="height:${h}%"></i></div>
+      <b>×${s.ratio.toFixed(1)}</b>${s.name}<br>${fmtLux(s.lux)} lux</div>`;
+  }).join('');
+}
+setInterval(pollFlashlight, 500);
 
 // ---------------------------------------------------------------------------
 // Pixel flower

@@ -78,7 +78,7 @@ def _log(msg: str) -> None:
 class _Round:
     def __init__(self, chart: Chart, wav_path: Optional[str], music: MusicPlayer, inp: InputSource,
                  screen: Screen, clock: Clock, fps: float, poll_hz: float, show_result_s: float,
-                 should_abort: Optional[Callable[[], bool]], render):
+                 should_abort: Optional[Callable[[], bool]], render, on_event=None):
         if fps <= 0 or poll_hz <= 0:
             raise ValueError("fps and poll_hz must be positive")
         self.chart = chart
@@ -92,6 +92,7 @@ class _Round:
         self.show_result_s = show_result_s
         self.should_abort = should_abort
         self.render = render
+        self.on_event = on_event       # on_event(kind, **info): "start" / "hit" / "end", for the Sunflower
         self.judge = Judge(chart)
         self.end_song_t = max(chart.duration_s, self.judge.last_note_time + GOOD_WINDOW_S)
         self.last_verdict: Optional[Verdict] = None
@@ -180,7 +181,16 @@ class _Round:
                 self.wait_step(it, until=end)
         return None
 
+    def emit(self, kind: str, **info) -> None:
+        if self.on_event is None:
+            return
+        try:
+            self.on_event(kind, **info)
+        except Exception as e:      # the Sunflower link must never stop a round
+            _log(f"event {kind} not sent: {e}")
+
     def note_verdict(self, verdict: Verdict, song_t: float) -> None:
+        self.emit("hit", verdict=verdict.value, combo=self.judge.combo)
         if self.last_verdict is None or song_t >= self.last_verdict_song_t:
             self.last_verdict = verdict
             self.last_verdict_song_t = song_t
@@ -193,6 +203,8 @@ class _Round:
             t0 = self.clock.now()
         if hasattr(self.inp, "start_time"):
             self.inp.start_time = t0
+        self.emit("start", t0=t0 + self.chart.audio_offset_s, bpm=self.chart.bpm,
+                  duration_s=self.end_song_t, title=self.chart.title)
         judge = self.judge
         last_render: Optional[float] = None
         while True:
@@ -269,12 +281,14 @@ class _Round:
 
 def play_round(chart: Chart, wav_path: Optional[str], music: MusicPlayer, inp: InputSource, screen: Screen,
                clock: Optional[Clock] = None, *, fps: float = 30.0, poll_hz: float = 200.0,
-               show_result_s: float = 4.0, should_abort=None) -> Result:
-    """Play one Rhythm Round and return its Result (aborted=True if stopped early)."""
+               show_result_s: float = 4.0, should_abort=None, on_event=None) -> Result:
+    """Play one Rhythm Round and return its Result (aborted=True if stopped early).
+    on_event(kind, **info), if given: "start" (t0 = clock time of beat 0, bpm, duration_s),
+    "hit" (verdict, combo) for every judged note, "end" (grade, aborted)."""
     from . import render  # lazy: keeps this module importable without the renderer
 
     rnd = _Round(chart, wav_path, music, inp, screen, clock or MonotonicClock(), fps, poll_hz,
-                 show_result_s, should_abort, render)
+                 show_result_s, should_abort, render, on_event)
     reason: Optional[str] = None
     try:
         try:
@@ -289,6 +303,7 @@ def play_round(chart: Chart, wav_path: Optional[str], music: MusicPlayer, inp: I
 
     result = rnd.judge.result()
     result.aborted = reason is not None
+    rnd.emit("end", grade=result.grade, aborted=result.aborted)
     if reason is not None:
         _log(f"round aborted: {reason}")
     try:

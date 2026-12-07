@@ -101,6 +101,29 @@ PROMISE_MIN_MIN, PROMISE_MAX_MIN = 5, 180
 PROMISE_IDLE_S = 30          # no knob touch for this long: the shown value counts as the promise
 BADGE_PORT_GLOB = "/dev/ttyACM*"   # the docked badge's USB serial port (taken off = "have a sunny day")
 
+# --- pocket sun: a phone flashlight shone at the flower (sunflower/pocket_sun.py) ------
+POCKET_SUN = True            # the flower turns to a flashlight, says it is not the real sun
+POCKET_SUN_RATIO = 2.5       # this many times a sensor's room level = a flashlight (test: 13-18x)
+POCKET_SUN_ROOM_S = 20.0     # how fast each sensor's room level follows the room (no light on)
+POCKET_SUN_EVERY_S = 0.25    # light readings (3 I2C reads) this often
+LUX_PER_COUNT = 0.1           # VCNL4040 ambient light at ALS_80MS: about 0.1 lux per count (datasheet)
+LIGHT_FACE_S = 5.0            # a flashlight on: this long a face (squint, then happy) ...
+LIGHT_METER_S = 5.0           # ... then this long the light meter, round and round
+LIGHT_TURN_DEG_S = 22.0       # the light moved: turn to it this fast at most (humming), gently
+POCKET_SUN_TALK_S = 20.0     # at most one remark this often
+DOCK_PAN_DEG = 0             # where the badge's dock is, for the head while it eats (- = left)
+
+# --- dancing with jarvis's rhythm game (sunflower/dance.py) -----------------------------
+RHYTHM_PORT = 8767           # UDP; jarvis sends start / hit / end
+RHYTHM_NOD = 0.03            # lift dip on each beat (0..1 of the tilt range): small, the flower is top-heavy
+RHYTHM_SWAY_DEG = 4          # pan sway, one side per beat
+RHYTHM_LEAF = 0.12           # leaf lift on the beat
+RHYTHM_END_GRACE_S = 8       # no "end" from jarvis this long after the song: stop dancing anyway
+RHYTHM_SOUNDS = True         # ding on perfect, tick on good, arpeggio every 10 combo
+
+# --- idle life: small gestures now and then ---------------------------------------------
+IDLE_GESTURE_S = (18, 40)    # seconds between gestures (random in this range)
+
 # --- OLED face animation (sunflower/hw/face_anim.py) ------------------------------------
 FACE_ANIMATE = True          # False = the old still faces
 FACE_FPS = 5                 # at most this many OLED writes a second (it shares the I2C bus)

@@ -166,15 +166,16 @@ class Face:
             draw_face(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face)
         self._push(img)
 
-    def tick(self, now: float, look: float | None = None):
+    def tick(self, now: float, look: float | None = None, **kw):
         """Next animation frame of the current face (call from the main loop: the OLED shares the
-        I2C bus). look: -1..1 where the person is, None = nobody. Writes only when it changed."""
+        I2C bus). look: -1..1 where the person is, None = nobody; kw: breath, beat, side
+        (face_anim.render). Writes only when it changed."""
         from .face_anim import MOODS, render
         if (self.sim or not C.FACE_ANIMATE or self.current not in MOODS
                 or now - self._last_tick < 1.0 / C.FACE_FPS):
             return
         self._last_tick = now
-        img = render(self.current, now - self.shown_at, look)
+        img = render(self.current, now - self.shown_at, look, **kw)
         if img.tobytes() != self._last_bytes:
             self._push(img)
 

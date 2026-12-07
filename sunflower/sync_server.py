@@ -38,9 +38,10 @@ def parse_payload(body: dict, server_now: float | None = None) -> list[Sample]:
 
 def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict] | None = None,
           today: Callable[[], dict] | None = None,
-          command: Callable[..., None] | None = None) -> ThreadingHTTPServer:
+          command: Callable[..., None] | None = None,
+          light: Callable[[], dict] | None = None, port: int | None = None) -> ThreadingHTTPServer:
     """Starts in a background thread. `on_sync(day)` is called after new data arrives.
-    state / today: build the app's JSON; command(kind, value): queue "promise" / "replay" for the flower."""
+    state / today: build the app's JSON; light: the flashlight now (PocketSun.info); command(kind, value): queue "promise" / "replay" for the flower."""
 
     class Handler(BaseHTTPRequestHandler):
         def _reply(self, code: int, obj: dict):
@@ -71,6 +72,8 @@ def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict
                 self._reply(200, {"ok": True})
             elif self.path == "/api/state" and state:
                 self._reply(200, {"ok": True, **state()})
+            elif self.path == "/api/light" and light:
+                self._reply(200, {"ok": True, **light()})
             elif self.path == "/api/today" and today:
                 self._reply(200, {"ok": True, **today()})
             else:
@@ -135,6 +138,6 @@ def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict
         def log_message(self, *args):
             pass
 
-    srv = ThreadingHTTPServer((C.SYNC_HOST, C.SYNC_PORT), Handler)
+    srv = ThreadingHTTPServer((C.SYNC_HOST, C.SYNC_PORT if port is None else port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

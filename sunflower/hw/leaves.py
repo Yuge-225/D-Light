@@ -64,6 +64,11 @@ class Leaves:
                 self.head.set(p0 + (p1 - p0) * k, h0 + (h1 - h0) * k)
             self._sleep(duration / steps)
 
+    def place(self, left: float, right: float):
+        """Jump to a position at once (the dance sets them every loop; no waiting)."""
+        self.left, self.right = max(0.0, min(1.0, left)), max(0.0, min(1.0, right))
+        self._write()
+
     def both(self, pos: float, **kw):
         self.move(pos, pos, **kw)
 

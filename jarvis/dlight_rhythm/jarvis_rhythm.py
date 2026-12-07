@@ -28,6 +28,7 @@ import queue
 import shutil
 import signal
 import subprocess
+from urllib.parse import urlparse
 import sys
 import threading
 import time
@@ -141,6 +142,34 @@ class LineInput:
         pass
 
 
+DANCE_PORT = 8767         # the Sunflower listens here (UDP) to move with the round
+
+
+class DanceLink:
+    """Tells the Sunflower about the round as it plays, so its head, leaves, face and
+    speaker go with the beat: one small UDP datagram per event, never waited for (a lost
+    one only skips a nod). Times go as wall-clock seconds: both Pis keep NTP time."""
+
+    def __init__(self, host: str | None, port: int = DANCE_PORT, clock=time.monotonic):
+        import socket
+        self.addr = (host, port) if host else None
+        self.clock = clock
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if host else None
+        self.sent = 0
+
+    def __call__(self, kind: str, **info) -> None:
+        if self.sock is None:
+            return
+        msg = {"ev": kind, **info}
+        if "t0" in msg:                  # the game's clock -> wall clock
+            msg["t0"] = time.time() + (msg["t0"] - self.clock())
+        try:
+            self.sock.sendto(json.dumps(msg).encode(), self.addr)
+            self.sent += 1
+        except OSError:
+            pass
+
+
 def start_state_poller(client, inbox: queue.Queue, stop: threading.Event, every_s: float) -> threading.Thread:
     """The only thing the poller does is ask and enqueue; the main loop decides."""
     def loop():
@@ -183,7 +212,7 @@ class JarvisRhythm:
 
     def __init__(self, *, client, unlock, screen, music, chart, wav_path, clock,
                  input_factory=None, auto: bool = False, buttons=None, celebrate: bool = True,
-                 play=None, show_result_s: float = 4.0, goal: float = SUN_GOAL_MIN,
+                 play=None, show_result_s: float = 4.0, goal: float = SUN_GOAL_MIN, dance=None,
                  animate: bool = False, ip: str | None = None, ip_lookup=None):
         if play is None:
             from dlight_rhythm.game import play_round as play
@@ -198,6 +227,7 @@ class JarvisRhythm:
         self.goal = goal
         self.animate, self.ip = animate, ip
         self.ip_lookup = ip_lookup       # () -> address or None; asked again until it answers
+        self.dance = dance               # DanceLink: the Sunflower moves with the round
         self._next_ip_try = -math.inf
         self._t0 = clock.now()
 
@@ -330,8 +360,9 @@ class JarvisRhythm:
             say(f"{kind} round: {self.chart.title!r}")
             self._top_was = True
             try:
+                kw = {"on_event": self.dance} if self.dance is not None else {}
                 result = self.play(self.chart, self.wav_path, self.music, inp, self.screen, self.clock,
-                                   show_result_s=self.show_result_s, should_abort=self._should_abort)
+                                   show_result_s=self.show_result_s, should_abort=self._should_abort, **kw)
             except (OSError, RuntimeError) as e:
                 say(f"{kind} round stopped: {e}")
                 return None
@@ -496,6 +527,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--invert-y", action="store_true", help="joystick: swap up and down")
     ap.add_argument("--no-audio", action="store_true", help="no music")
     ap.add_argument("--no-anim", action="store_true", help="a still idle screen (no swaying flower)")
+    ap.add_argument("--no-dance", action="store_true", help="do not tell the Sunflower to move with the beat")
     ap.add_argument("--no-celebrate", action="store_true", help="never ask the Sunflower to celebrate")
     ap.add_argument("--poll-s", type=float, default=3.0, help="seconds between /api/state polls (default 3)")
     return ap
@@ -593,7 +625,8 @@ def main(argv: list[str] | None = None) -> int:
         music=make_player(no_audio=args.no_audio), chart=chart, wav_path=wav_path, clock=clock,
         input_factory=_fake_input_factory() if args.fake else _stick_factory(args.invert_x, args.invert_y),
         auto=args.auto, buttons=buttons, celebrate=not args.no_celebrate,
-        animate=not args.no_anim, ip_lookup=lambda: my_address(args.url))
+        animate=not args.no_anim, ip_lookup=lambda: my_address(args.url),
+        dance=None if args.no_dance else DanceLink(urlparse(args.url).hostname, clock=clock.now))
 
     signal.signal(signal.SIGTERM, _on_sigterm)
     say(f"web flower at {app.client.base}; Unlock at {SUN_GOAL_MIN} sun minutes; "

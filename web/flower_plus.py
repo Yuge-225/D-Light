@@ -336,7 +336,7 @@ def make_plus_class(Demo, web_url):
         def act_eat(self, minutes):
             bites = max(1, min(6, round(minutes / 15)))
             print(f"  [plus] eating: {bites} bites for {minutes:.0f} bright minutes")
-            self.head.move(pan=0, lift=0.6, duration=0.4)
+            self.head.move(pan=C.DOCK_PAN_DEG, lift=0.6, duration=0.4)   # toward the badge on its dock
             for _ in range(bites):
                 self.face.show("eat_open")
                 self.head.move(lift=0.45, duration=0.18, ease=ease_in_out)

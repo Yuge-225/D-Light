@@ -382,3 +382,29 @@ class JarvisUnitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DanceLinkTest(unittest.TestCase):
+    def test_sends_events_with_wall_clock_t0(self):
+        import json
+        import socket
+        rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        rx.bind(("127.0.0.1", 0))
+        rx.settimeout(2)
+        try:
+            link = load_jarvis().DanceLink("127.0.0.1", rx.getsockname()[1], clock=lambda: 100.0)
+            before = time.time()
+            link("start", t0=102.0, bpm=120, duration_s=30)
+            link("hit", verdict="perfect", combo=3)
+            a = json.loads(rx.recvfrom(2048)[0])
+            b = json.loads(rx.recvfrom(2048)[0])
+        finally:
+            rx.close()
+        self.assertEqual(a["ev"], "start")
+        self.assertAlmostEqual(a["t0"], before + 2.0, delta=0.5)
+        self.assertEqual((b["ev"], b["verdict"], b["combo"]), ("hit", "perfect", 3))
+
+    def test_no_host_sends_nothing(self):
+        link = load_jarvis().DanceLink(None)
+        link("hit", verdict="good", combo=1)
+        self.assertEqual(link.sent, 0)
