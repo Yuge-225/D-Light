@@ -45,8 +45,10 @@ If the web page is not running, the flower behaves exactly like flower_demo.py.
 import argparse
 import importlib.util
 import json
+import math
 import os
 import queue
+import random
 import subprocess
 import sys
 import threading
@@ -59,6 +61,67 @@ sys.path.insert(0, HERE)
 import talk  # noqa: E402  (next to this file)
 
 DOUBLE_CLICK_S = 0.6
+SEND_S = 35.0          # the show: a day "flows" from the badge to the flower this long
+# a flashlight on the flower: one short joke every time (it still says, the first time, that
+# only real sunshine counts); a shuffled bag, so no line comes back until all have been said
+LIGHT_QUIP_GAP_S = 4.0    # not more often than this (a light waved on and off)
+LIGHT_FIRST = "Whoa, bright! Fun, but only real sunshine counts."
+LIGHT_QUIPS = (
+    "Ooh, a pocket sun!",
+    "Is it summer already?",
+    "Photosynthesis, loading.",
+    "Spotlight on me? Finally.",
+    "Fake sun, real vibes.",
+    "Tasty, but it's diet sunlight.",
+    "I'll pretend it's noon.",
+    "Careful, I might bloom.",
+    "Nice try. That's a phone.",
+    "My petals are blushing.",
+    "Free tanning session!",
+    "Ooh, mood lighting.",
+    "Zero calories, all sparkle.",
+    "Is this my red carpet?",
+    "I'm not a moth, but okay.",
+    "Hello, tiny sun!",
+)
+LIGHT_BLINDING = (            # a very strong light (many times the room)
+    "Too bright! Sunglasses, please.",
+    "Whoa! SPF fifty, please!",
+    "My future is so bright.",
+    "Easy! I'm a flower, not a solar panel.",
+)
+SUNBATH_S = 7.0           # the sun dance when the docked badge sees bright light
+SUNBATH_LINES = (
+    "Sunshine on my badge! Dance break!",
+    "La la la, I feel the light!",
+    "Ooh, that tickles my petals!",
+    "Sun's out, leaves out!",
+    "This is my song! Sun, sun, sun!",
+    "Party in the pot!",
+    "Brighter! I'm dancing!",
+)
+IDLE_EVERY_S = (12, 28)   # a little something to do this often when idle (random in the range)
+IDLE_FACES = ("happy", "love", "smug", "wink", "neutral", "surprised")   # moods it drifts between
+SENDING_LINES = (
+    "Ooh, is that sunlight I smell? Bring it here, slowly, I want to savour it.",
+    "Incoming sunshine! Hold still, I'm downloading summer.",
+    "Data? No. Snacks. Sunlight snacks. Loading the buffet...",
+)
+SENDING_QUIP_S = (7.0, 10.0)   # while the day flows in: a short quip this often
+SENDING_QUIPS = (
+    "Mmm, I can taste the lunchtime sun.",
+    "Keep it coming, I'm basically a solar sponge.",
+    "Halfway there! My roots are tingling.",
+    "Is that a cloud? Skip that part.",
+    "Ooh, this minute was crunchy.",
+    "Chewing slowly. Sunshine is best savoured.",
+    "Buffering... buffering... delicious.",
+    "Don't tell the cactus, but this is the good stuff.",
+    "Every lux a little hug.",
+    "Note to self: humans make great sun delivery.",
+    "Almost there. Save me the sunset!",
+    "Yum. Tastes like you went outside.",
+)
 WEB_POLL_S = 5.0
 SULK_PAN = 50          # degrees away from the person (the flower's limit is 60)
 SULK_LIFT = 0.3
@@ -102,6 +165,10 @@ def install_faces():
     face_mod.FACES = tuple(face_mod.FACES) + ("sulky", "eat_open", "eat_shut")
 
 
+def _short_lux(v):
+    return f"{v / 1000:.0f}k lux" if v >= 1000 else f"{v:.0f} lux"
+
+
 # --- lines -----------------------------------------------------------------------------
 
 SULK_LINE = "Hmph. Three dark days in a row. I'm not looking at you until you bring me some sun."
@@ -116,6 +183,8 @@ def make_plus_class(Demo, web_url):
     from sunflower.hw.servos import ease_in_out, ease_out, ease_out_back
     from sunflower.hw import leaves as leaf_moods
     from sunflower.logic import advice
+
+    C.IDLE_GESTURE_S = IDLE_EVERY_S
 
     class PlusSunflower(Demo):
         def __init__(self, *a, **kw):
@@ -293,8 +362,7 @@ def make_plus_class(Demo, web_url):
             print("  [plus] the day starts: weather, a plan and the goal")
             self.greeted_on = date.today()
             self.mode, self.review_offset = "idle", 0
-            self.voice.say("Good morning! Let me look at the sky.")
-            self.show_text("Good morning!", "checking the sky...")
+            self.show_text("Morning brief", "coming up...")   # the AI brief speaks first (no canned line)
             self.act_wake()
             threading.Thread(target=self._morning_thread, daemon=True).start()
 
@@ -354,97 +422,413 @@ def make_plus_class(Demo, web_url):
                 print(f"  [leaves] goal missed ({got}/{goal}): drooping")
                 self.leaves.sad()
 
-        def replay_today(self):
-            self._replaying = True                 # their replay ends with do_home(): no second meal
-            try:
-                super().replay_today()
-            finally:
-                self._replaying = False
-
-        def do_home(self):
-            """Eat, show the mood, then ONE summary (Gemini) instead of several lines."""
-            s = self.today_summary()
-            if self._replaying or s is None:
-                return super().do_home()
-            debt_before = self.web.get("debt")
-            was_sulking = self.sulking or self.sulk_shown
-            self.store.update_day(self.today(), **s.to_dict())
-            goal, got = self.goal_today(), round(s.bright_minutes)
-            self.show_text(f"{got} / {goal} min", "yum...")
-            if got >= 5:                           # nothing to eat on a dark day
-                self.voice.say(f"Yum! {got} minutes of sunshine.")
-                self.act_eat(s.bright_minutes)
-            else:
-                self.voice.say("Hmm, hardly any sunshine today.")
-            if s.state == "too_much":
-                motions.worried(self.head, self.face)
-            else:
-                motions.by_state(s.state)(self.head, self.face, s.score)
-            self.leaf_mood(got, goal)
-            self.rest_lift = self.head.lift
-            self.show_text(f"{got} / {goal} min", "thinking about\nyour day...")
-            if self._summary_busy:
+        # ---- one click on the knob: today's story ----------------------------------------
+        def _say_wait(self, text, limit=12.0):
+            """Say a line and wait until it has been spoken (the voice is made in the background
+            first, so wait for it to start, then to end)."""
+            self.voice.say(text)
+            if self.sim:
                 return
-            self._summary_busy = True
-            threading.Thread(target=self._summary_thread, args=(got, goal, s.state, debt_before, was_sulking),
-                             daemon=True).start()
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 4.0 and not getattr(self.voice, "busy", False):
+                time.sleep(0.05)
+            while time.monotonic() - t0 < limit and getattr(self.voice, "busy", False):
+                time.sleep(0.1)
+            time.sleep(0.25)
 
-        def _summary_thread(self, got, goal, mood, debt_before, was_sulking):
+        @staticmethod
+        def _day_story_facts(samples, bright_lux):
+            """First and last bright minute, the brightest moment, the longest unbroken bright
+            stretch and the total, from one day's samples (one a minute)."""
+            pts = sorted(samples, key=lambda x: x.t)
+            bright = [x for x in pts if x.lux >= bright_lux]
+            hm = lambda t: datetime.fromtimestamp(t).strftime("%-I:%M")
+            peak = max(pts, key=lambda x: x.lux) if pts else None
+            run = best = 0
+            prev = None
+            for x in pts:
+                if x.lux >= bright_lux:
+                    run = run + 1 if prev is not None and prev.lux >= bright_lux and x.t - prev.t <= 150 else 1
+                    best = max(best, run)
+                prev = x
+            ampm = lambda t: datetime.fromtimestamp(t).strftime("%-I:%M ") + \
+                ("a.m." if datetime.fromtimestamp(t).hour < 12 else "p.m.")
+            hmt = lambda t: (datetime.fromtimestamp(t).hour, datetime.fromtimestamp(t).minute)
+            from sunflower.logic.exposure import sun_weight
+            return {"total": round(sum(sun_weight(x.lux) for x in pts)),
+                    "first": hm(bright[0].t) if bright else None,
+                    "first_hm": hmt(bright[0].t) if bright else None,
+                    "last_hm": hmt(bright[-1].t) if bright else None,
+                    "peak_hm": hmt(peak.t) if peak else None,
+                    "first_said": ampm(bright[0].t) if bright else None,
+                    "peak_said": ampm(peak.t) if peak else None,
+                    "by_peak": round(sum(sun_weight(x.lux) for x in pts if peak and x.t <= peak.t)),
+                    "last": hm(bright[-1].t) if bright else None,
+                    "peak_lux": peak.lux if peak else 0, "peak_at": hm(peak.t) if peak else None,
+                    "longest": best}
+
+        def replay_today(self):
+            """One click: the flower tells today's story out loud, like a friend recapping the
+            day (written by the AI from the day's facts, or the same beats in plain words). Each
+            sentence comes with its own body moves and a card on the OLED, so it makes sense
+            without the web page. Replaces the old fast replay (the head sweeping the sky)."""
+            day = self.today()
+            samples = self.store.load_samples(day)
+            goal = self.goal_today()
+            self.mode, self.review_offset = "replay", 0
+            self.replay_state = None
+            l0 = self.rest_lift
             try:
-                time.sleep(2.5)                    # the web page re-reads the day file within ~1.5 s
-                state = self.fetch_web() or {}
-                goal = int(state.get("today_goal") or goal)
-                notes, first = [], []
-                debt = state.get("debt", 0)
-                if debt_before and debt_before > 0 and debt == 0:
-                    notes.append("Today also paid off all of their sunlight debt: say 'we're even!'.")
-                elif debt and debt > 0:
-                    notes.append(f"Mention briefly that they still owe you {debt} minutes of sunlight debt.")
-                if mood == "too_much":
-                    notes.append("They got a lot of UV today: remind them about sunscreen and shade.")
-                if was_sulking and not state.get("sulking"):
-                    first.append(UNSULK_LINE)
-                    self.sulk_shown = False
-                msg = talk.day_summary(state, got, goal, talk.api_key(), notes, first)
-                print(f"  [plus] summary ({msg['source']}): {msg['speech']}")
-                self.wait_voice(10)
-
-                def speak():
-                    self.say_line(msg["title"], msg["body"], msg["speech"])
-                    if got >= goal:
-                        self.leaves.happy(times=1)
-                        motions.nod(self.head, times=2, depth=0.1)
-                    self.rest_lift = self.head.lift
-
-                self.later(speak)
-                self.post_event("summary", got=got, goal=goal,
-                                **{k: msg.get(k) for k in ("title", "body", "speech", "source", "low")})
+                if not samples:
+                    self.face.show("sleepy")
+                    self.show_text("No story yet", "dock the badge")
+                    self._say_wait("I don't have your day yet. Dock the badge and I'll tell you a story.")
+                    return
+                f = self._day_story_facts(samples, C.BRIGHT_LUX)
+                print(f"  [story] {f}")
+                box = {}
+                threading.Thread(target=lambda: box.update(out=talk.day_story(f, goal, talk.api_key())),
+                                 daemon=True).start()
+                self.face.show("surprised")           # thinking back over the day
+                self.head.move(pan=12, lift=min(1.0, l0 + 0.1), duration=0.5, ease=ease_in_out)
+                self._say_wait(random.choice(("Ooh, story time. Let me remember...",
+                                              "Hmm, let me think back...",
+                                              "Okay, okay, let me remember your day...")))
+                t0 = time.monotonic()
+                while "out" not in box and time.monotonic() - t0 < 8:
+                    time.sleep(0.1)
+                beats, source = box.get("out") or (talk.story_rules(f, goal), "rules")
+                print(f"  [story] ({source}) " + " / ".join(t for _, t in beats))
+                for moment, text in beats:
+                    self._story_beat(moment, f, goal)
+                    self._say_wait(text)
+                self._story_end(f["total"], goal)
             finally:
-                self._summary_busy = False
+                self.mode = "idle"
+                self.replay_state = None
+                self.head.move(pan=0, lift=l0, duration=0.6, ease=ease_in_out)
+                self.leaves.settle(duration=0.5)
+                self.rest_lift = self.head.lift
 
-        # ---- 4. talking ---------------------------------------------------------------
+        def _story_beat(self, moment, f, goal):
+            """The body and the OLED for one sentence of the story."""
+            got = f["total"]
+            if moment == "intro":
+                self.face.show("happy")
+                self.head.move(pan=0, lift=0.8, duration=0.5, ease=ease_out)
+            elif moment == "morning" and f["first"]:
+                self.face.show_card("happy", 1, goal, "first sun", title=f["first"])
+                self.head.move(pan=-25, lift=0.7, duration=0.7, ease=ease_in_out)   # the morning side
+                self.leaves.both(0.6, duration=0.5)
+            elif moment == "peak" and f["peak_at"]:
+                self.face.show_card("happy", f["by_peak"], goal, "brightest", title=f["peak_at"])
+                self.head.move(pan=0, lift=1.0, duration=0.6, ease=ease_out_back)  # stretch tall
+                self.leaves.both(0.95, duration=0.5, ease=ease_out_back)
+            elif moment == "stretch":
+                self.face.show("love")
+                self.head.move(lift=0.85, duration=0.4)
+            elif moment == "total":
+                self.face.show_card("happy" if got >= goal else "neutral", got, goal,
+                                    "goal met!" if got >= goal else f"{max(0, goal - got)} min short",
+                                    title="Today")
+                self.leaves.both(0.2 + 0.75 * min(1.0, got / max(1, goal)), duration=0.8)
+            elif moment == "verdict":
+                if got >= goal:
+                    self.face.show("love")
+                    self.leaves.happy(times=1)
+                else:
+                    self.face.show("sad" if got < goal / 2 else "worried")
+                    self.head.move(lift=0.45, duration=0.8)
+
+        def _story_end(self, got, goal):
+            if got >= goal:
+                self.leaves.happy(times=2)
+            else:
+                self.leaves.sad()
+
+        # ---- bright light on the docked badge: sing and dance -----------------------------
+        def do_sunbath(self):
+            """A happy song from the speaker, a short line, the head swaying and bobbing on the
+            beat, the leaves flapping in turn, the dancing face; then back to rest."""
+            if self.mode not in ("idle", "review") or self.listening or getattr(self, "_dance_busy", False):
+                print("  [sun] sun dance skipped (busy)")
+                return
+            self._dance_busy = True
+            try:
+                print("  [sun] the docked badge sees bright light: sing and dance")
+                self.mode, self.review_offset = "idle", 0
+                before = self.face.current if self.face.current not in (None, "card", "groove") else "happy"
+                bag = self.__dict__.setdefault("_sunbath_bag", [])
+                if not bag:
+                    bag.extend(random.sample(SUNBATH_LINES, len(SUNBATH_LINES)))
+                self.voice.say(bag.pop())
+                self.face.show("groove")
+                p0, l0 = self.head.pan, self.head.lift
+                lim = C.PAN_LIMIT_DEG - 2
+                t0, sung = time.monotonic(), False
+                while time.monotonic() - t0 < SUNBATH_S:
+                    t = time.monotonic() - t0
+                    if not sung and t > 1.6:              # the line first, then the song
+                        self.sfx.play("song")
+                        sung = True
+                    b = t * 2.4                           # beats
+                    pan = max(-lim, min(lim, p0 + 16 * math.sin(math.pi * b / 2)))
+                    lift = max(0.0, min(1.0, l0 + 0.06 * abs(math.sin(math.pi * b))))
+                    self.head.set(pan=pan, lift=lift)
+                    k = math.sin(math.pi * b)
+                    self.leaves.place(0.55 + 0.3 * k, 0.55 - 0.3 * k)
+                    self.face.tick(time.monotonic(), beat=b)
+                    time.sleep(0.0 if self.sim else 0.04)
+                self.leaves.happy(times=1)
+                self.head.move(pan=p0, lift=l0, duration=0.5, ease=ease_in_out)
+                self.face.show(before)
+            finally:
+                self._dance_busy = False
+
+        # ---- the show: a day flowing from the badge -----------------------------------
+        def on_sending(self, info):
+            """A day is on its way (35 s): the flower turns to the dock, heart-eyed, and cracks
+            a short joke every few seconds until the data arrives."""
+            super().on_sending(info)
+            self.mode, self.review_offset = "sending", 0     # no idle wandering while it waits
+            self.voice.say(random.choice(SENDING_LINES))
+            self.face.show("surprised")
+            self.head.move(pan=C.DOCK_PAN_DEG, lift=0.62, duration=0.6, ease=ease_out)
+            self.leaves.move(0.8, 0.8, duration=0.5, ease=ease_out_back)
+            self.leaves.settle(leaf_moods.REST, duration=0.5)
+            self.face.show("love")
+            sid = self.sending["id"]
+            secs = float(info.get("seconds") or SEND_S)
+            t0 = time.monotonic()
+            still = lambda: self.mode == "sending" and (self.sending or {}).get("id") == sid
+
+            def quips():                        # short, playful lines while the day flows in
+                bag = list(SENDING_QUIPS)
+                random.shuffle(bag)
+                while True:
+                    time.sleep(random.uniform(*SENDING_QUIP_S))
+                    if not still() or time.monotonic() - t0 > secs - 4 or not bag:
+                        return
+                    if self.voice.busy or self.listening:
+                        continue
+                    line = bag.pop()
+                    print(f"  [sync] quip: {line}")
+                    self.voice.say(line)
+                    self.later(lambda: still() and self.face.show(random.choice(("love", "happy", "wink"))))
+            threading.Thread(target=quips, daemon=True).start()
+
+            def give_up():                      # the data never came: back to normal
+                time.sleep(secs + 20)
+                self.later(lambda: still() and self._end_sending())
+            threading.Thread(target=give_up, daemon=True).start()
+
+        def _end_sending(self):
+            self.mode = "idle"
+            self.face.show("neutral")
+
+        def demo_day(self, kind):
+            """The web page's Sunny / Dark: the same 35 s flow as a real dock, then the day."""
+            if getattr(self, "_demo_now", False):
+                self._demo_now = False
+                return super().demo_day(kind)
+            from sunflower import simdata
+            from sunflower.logic.exposure import sun_weight
+            n, bright = 720, 0
+            try:
+                if kind == "sunny":
+                    day = simdata.make_day("sunny")
+                    n, bright = len(day), round(sum(sun_weight(x.lux) for x in day))
+            except Exception:
+                pass
+            self.on_sending({"records": n, "bright_minutes": bright, "seconds": SEND_S,
+                             "demo": kind, "source": "web"})
+
+            def go():
+                time.sleep(SEND_S)
+                self._demo_now = True
+                self.events.put(("cmd", f"demo {kind}"))
+            threading.Thread(target=go, daemon=True).start()
+
+        # ---- a flashlight on the flower: a short joke every time -----------------------
+        def _light_quip(self):
+            if not getattr(self, "_said_light_first", False):
+                self._said_light_first = True
+                return LIGHT_FIRST
+            try:
+                strong = self.pocket.ratio_now() >= 8
+            except Exception:
+                strong = False
+            pool = LIGHT_BLINDING if strong else LIGHT_QUIPS
+            bags = self.__dict__.setdefault("_quip_bags", {})
+            bag = bags.get(pool)
+            if not bag:                        # a fresh shuffle, not starting with the last one
+                bag = list(pool)
+                random.shuffle(bag)
+                if len(bag) > 1 and bag[-1] == getattr(self, "_last_quip", None):
+                    bag.insert(0, bag.pop())
+                bags[pool] = bag
+            self._last_quip = bag.pop()
+            return self._last_quip
+
+        def on_pocket_sun(self, kind, side):
+            if kind != "start":
+                return super().on_pocket_sun(kind, side)
+            now = time.monotonic()
+            talk_now = now - getattr(self, "_light_quip_at", -1e9) >= LIGHT_QUIP_GAP_S and not self.listening
+            self._pocket_talked = now          # the teammates' line stays quiet: ours instead
+            self._pocket_first = False
+            super().on_pocket_sun(kind, side)
+            if talk_now:
+                self._light_quip_at = now
+                line = self._light_quip()
+                print(f"  [sun] quip: {line}")
+                self.voice.say(line)
+
+        # ---- idle life: moods, leaves, whistling -------------------------------------------
+        def idle_gesture(self, which=None):
+            """Every few tens of seconds: whistle a tune, change mood, dance the leaves, or one
+            of the teammates' gestures. A sad or sulky flower keeps to the quiet ones."""
+            if self.listening or self.voice.busy or self.mode != "idle":
+                return
+            before = self.face.current
+            if before in (None, "card", "blink", "whistle") or str(before).startswith(("review", "promise")):
+                before = getattr(self, "_idle_face", None) or "neutral"
+            gloomy = before in ("sad", "sulky", "worried", "sleepy")
+            if which is None:
+                pool = ["base"] * 3 if gloomy else ["whistle"] * 3 + ["mood"] * 3 + ["leafdance"] * 2 + ["base"] * 3
+                which = random.choice(pool)
+            if which == "whistle":
+                self._idle_whistle()
+            elif which == "mood":
+                self._idle_mood()
+            elif which == "leafdance":
+                self._idle_leafdance()
+            else:
+                super().idle_gesture()
+            # back to a resting face: the mood it drifted to, or the one it had before
+            self.face.show(self._idle_face if not gloomy and getattr(self, "_idle_face", None) else before)
+
+        def _idle_whistle(self):
+            print("  [idle] whistle")
+            p0, l0 = self.head.pan, self.head.lift
+            rest = self.leaves.rest
+            self.face.show("whistle")
+            self.sfx.play("whistle")
+            t0, again = time.monotonic(), False
+            while time.monotonic() - t0 < 5.2:            # the tune twice (about 1.6 s each)
+                t = time.monotonic() - t0
+                if not again and t > 2.6:
+                    self.sfx.play("whistle")
+                    again = True
+                self.head.set(pan=p0 + 5 * math.sin(t * 2.6), lift=l0 + 0.03 * math.sin(t * 5.2))
+                self.leaves.place(rest + 0.12 * math.sin(t * 5.2), rest + 0.12 * math.sin(t * 5.2 + math.pi))
+                self.face.tick(time.monotonic())
+                time.sleep(0.0 if self.sim else 0.05)
+            self.head.move(pan=p0, lift=l0, duration=0.4)
+            self.leaves.settle(duration=0.4)
+
+        def _idle_mood(self):
+            new = random.choice([f for f in IDLE_FACES if f != self.face.current])
+            print(f"  [idle] mood: {new}")
+            self._idle_face = new
+            self.face.show(new)
+            l0 = self.head.lift
+            if new in ("happy", "love", "wink"):
+                self.leaves.both(min(1.0, self.leaves.rest + 0.2), duration=0.4, ease=ease_out_back)
+                self.leaves.settle(duration=0.5)
+            elif new == "smug":
+                self.head.move(lift=l0 + 0.05, duration=0.5)
+                self.leaves.move(left=min(1.0, self.leaves.rest + 0.25), duration=0.4)
+                self.leaves.settle(duration=0.6)
+                self.head.move(lift=l0, duration=0.5)
+            elif new == "surprised":
+                self.head.move(lift=l0 + 0.06, duration=0.25)
+                self.head.move(lift=l0, duration=0.5)
+
+        def _idle_leafdance(self):
+            print("  [idle] leaf dance")
+            self.face.show("happy")
+            for _ in range(2):
+                self.leaves.move(0.85, 0.35, duration=0.3, ease=ease_in_out)
+                self.leaves.move(0.35, 0.85, duration=0.3, ease=ease_in_out)
+            self.leaves.settle(duration=0.4)
+
         def _wrap_knob(self):
             """One click keeps its old meaning (hear about the day on screen); two quick
-            clicks start a conversation. A single click is passed on 0.6 s late."""
+            clicks start a conversation. A single click is passed on 0.6 s late.
+
+            The main loop looks at the button only once per pass, and not at all while the
+            flower is busy (talking, eating, a routine), so quick presses were missed and a
+            double-click rarely got through. A small thread watches only the button, 50
+            times a second, and decides single or double itself. Turning stays in the main loop:
+            the encoder counts in hardware."""
             knob, events = self.knob, self.events
-            real_clicked = knob.clicked
-            pending = {"at": None}
+            if getattr(knob, "sim", False) or not hasattr(knob, "_down"):
+                return
+            lock = threading.Lock()
+            single = {"ready": False}
+            # A seesaw read is two bus steps (ask for a register, then read it). If the main
+            # loop's position read and this thread's button read interleave, each can get the
+            # other's answer: phantom presses (talk started by itself) and phantom turns. So
+            # every read of the knob goes through one lock.
+            bus = threading.Lock()
+            raw_down, raw_pos = knob._down, knob._pos
+
+            def locked_down():
+                with bus:
+                    return raw_down()
+
+            def locked_pos():
+                with bus:
+                    return raw_pos()
+
+            knob._pos = locked_pos
+
+            def watch():
+                was, first, fails, streak, last_raw = False, None, 0, 0, False
+                while getattr(self, "running", True):
+                    try:
+                        raw = bool(locked_down())
+                        fails = 0
+                    except Exception as e:          # a bus hiccup: try again shortly
+                        fails += 1
+                        if fails in (1, 50):
+                            print(f"  [knob] button read failed ({e})")
+                        time.sleep(0.05)
+                        continue
+                    # debounce: the same reading twice in a row (about 30 ms), so a quick
+                    # second tap of a double-click still counts
+                    streak = streak + 1 if raw == last_raw else 1
+                    last_raw = raw
+                    if streak < 2:
+                        time.sleep(0.015)
+                        continue
+                    down = raw
+                    now = time.monotonic()
+                    if down and not was:
+                        if first is not None and now - first < DOUBLE_CLICK_S:
+                            first = None
+                            if self.listening:
+                                print("  [knob] double-click while listening: ignored")
+                            else:
+                                print("  [knob] double-click: talk")
+                                events.put(("cmd", "talk"))
+                        else:
+                            first = now
+                    elif first is not None and not down and now - first >= DOUBLE_CLICK_S:
+                        first = None
+                        with lock:
+                            single["ready"] = True
+                    was = down
+                    time.sleep(0.015)
 
             def clicked():
-                now = time.monotonic()
-                if real_clicked():
-                    if pending["at"] is not None and now - pending["at"] < DOUBLE_CLICK_S:
-                        pending["at"] = None
-                        events.put(("cmd", "talk"))
-                    else:
-                        pending["at"] = now
-                    return False
-                if pending["at"] is not None and now - pending["at"] >= DOUBLE_CLICK_S:
-                    pending["at"] = None
-                    return True
-                return False
+                with lock:
+                    fired, single["ready"] = single["ready"], False
+                return fired
 
             knob.clicked = clicked
+            threading.Thread(target=watch, daemon=True, name="knob-button").start()
 
         def do_talk(self):
             key = talk.api_key()
@@ -543,6 +927,11 @@ def make_plus_class(Demo, web_url):
                 self.act_sulk()
             elif parts == ["talk"]:
                 self.do_talk()
+            elif parts == ["sunbath"]:
+                self.do_sunbath()
+            elif len(parts) == 2 and parts[0] == "idle" and parts[1] in ("whistle", "mood", "leafdance", "base"):
+                self.mode, self.review_offset = "idle", 0
+                self.idle_gesture(parts[1])     # for testing: one idle gesture now
             elif parts == ["web"]:
                 s = self.fetch_web()
                 print("  [plus] " + (json.dumps({k: s.get(k) for k in (
@@ -563,7 +952,43 @@ def load_flower_demo(path):
     return mod
 
 
+def share_mux_lock():
+    """One real lock for every I2C mux transaction, before any hardware starts.
+
+    Each part of the flower (OLED, knob, proximity sensors) makes its own board.I2C(), and
+    Blinka's bus "lock" is a plain flag, not a thread lock. That was fine while only the main
+    loop used the bus, but the knob's button thread made the two switch the TCA9548A mux under
+    each other: Remote I/O errors, and an OLED that went dark. With this, choosing a mux
+    channel and the read or write on it always happen together, one thread at a time."""
+    try:
+        import adafruit_tca9548a as tca
+    except ImportError:                        # a computer without the Blinka libraries (--sim)
+        return
+    ch = tca.TCA9548A_Channel
+    if getattr(ch, "_dlight_shared_lock", None):
+        return
+    lock = threading.RLock()
+    real_try, real_unlock = ch.try_lock, ch.unlock
+
+    def try_lock(self):
+        lock.acquire()
+        try:
+            return real_try(self)
+        except BaseException:
+            lock.release()
+            raise
+
+    def unlock(self):
+        try:
+            return real_unlock(self)
+        finally:
+            lock.release()
+
+    ch.try_lock, ch.unlock, ch._dlight_shared_lock = try_lock, unlock, lock
+
+
 def main(argv=None):
+    share_mux_lock()
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--web", default=os.environ.get("DLIGHT_WEB_URL", "http://127.0.0.1:8000"))
     ap.add_argument("--flower-demo", default=None)
@@ -577,6 +1002,10 @@ def main(argv=None):
         sys.exit("flower_plus: flower_demo.py not found; give --flower-demo PATH")
     demo = load_flower_demo(path)
     demo.DEMO_CMDS["talk"] = "talk"        # his endpoint checks this table, so POST {"cmd":"talk"} works too
+    for g in ("whistle", "mood", "leafdance"):   # one idle gesture now (testing the faces)
+        demo.DEMO_CMDS[g] = "idle " + g
+    demo.DEMO_CMDS["story"] = "t"          # today's story, as one click on the knob
+    demo.DEMO_CMDS["sunbath"] = "sunbath"  # the bridge: bright light on the docked badge
     demo.DEMO_CMDS["start"] = "start"      # the morning, as if the badge had just left the dock
     for mood in ("happy", "sad", "rest", "wake", "wave"):   # the arm leaves alone, for testing
         demo.DEMO_CMDS["leaves_" + mood] = "leaves " + mood

@@ -10,7 +10,7 @@ import math
 from datetime import datetime
 
 from .. import config as C
-from .exposure import Sample
+from .exposure import Sample, sun_weight
 
 SLOT_MIN = 15            # one frame per 15 minutes of the day
 LUX_FULL = 20000         # light level 1.0 (bright sun); log scale below it
@@ -40,7 +40,7 @@ def timeline(samples: list[Sample], slot_min: int = SLOT_MIN) -> list[dict]:
         t = start + i * slot_s
         lux = sorted(g.lux for g in group)[len(group) // 2] if group else 0.0
         # each sample stands for one minute (the badge logs once a minute)
-        bright = float(sum(1 for g in group if g.lux >= C.BRIGHT_LUX))
+        bright = float(sum(sun_weight(g.lux) for g in group))   # weighted by strength
         total += bright
         out.append({
             "t": t,
@@ -49,7 +49,7 @@ def timeline(samples: list[Sample], slot_min: int = SLOT_MIN) -> list[dict]:
             "level": round(light_level(lux), 3),
             "bright_min": bright,
             "total_bright_min": total,
-            "outside": bright >= slot_min / 2,
+            "outside": sum(1 for g in group if g.lux >= C.BRIGHT_LUX) >= slot_min / 2,
             "has_data": bool(group),
         })
     return out

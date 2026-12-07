@@ -94,6 +94,17 @@ def start(store: Store, on_sync: Callable[[str], None], state: Callable[[], dict
                                              f"minutes must be {C.PROMISE_MIN_MIN}-{C.PROMISE_MAX_MIN}"})
                 command("promise", minutes)
                 return self._reply(200, {"ok": True, "promise_min": minutes})
+            if self.path == "/api/sending" and command:  # the bridge is about to send a day (slowly, for the show)
+                try:
+                    body = self._body()
+                    info = {"records": int(body.get("records") or 0),
+                            "bright_minutes": float(body.get("bright_minutes") or 0),
+                            "seconds": max(1.0, min(90.0, float(body.get("seconds") or 35))),
+                            "demo": body.get("demo") or None, "source": str(body.get("source") or "badge")}
+                except (ValueError, TypeError, AttributeError) as e:
+                    return self._reply(400, {"ok": False, "error": str(e)})
+                command("sending", info)
+                return self._reply(200, {"ok": True})
             if self.path == "/api/act" and command:      # demo controls on the web page
                 try:
                     what = self._body().get("do")

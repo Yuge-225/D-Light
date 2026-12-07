@@ -18,6 +18,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import subprocess
 import threading
 import time
 import urllib.error
@@ -132,11 +133,19 @@ def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
+# Who polls /api/state: jarvis does it every 3 s from the other Pi, so this is its heartbeat.
+pollers = {}          # remote address -> last poll time (memory only)
+
+
 @app.get("/api/state")
 def api_state():
+    addr = request.remote_addr or "?"
+    if addr not in ("127.0.0.1", "::1") and "urllib" in (request.headers.get("User-Agent") or "").lower():
+        pollers[addr] = time.time()
     s = state_now()
     s["data_folder"] = FLOWER_DATA
     s["chats"] = [e for e in store.snapshot()["events"] if e["type"] == "chat"][-4:]
+    s["server_now"] = time.time()
     return jsonify(s)
 
 
@@ -210,6 +219,125 @@ def api_flashlight():
     except (urllib.error.URLError, OSError, ValueError):
         return jsonify({"ok": False, "error": "flower not reachable"})
 
+
+
+# --- the three pages: the flower's twin, device status, calendar, chats ------------
+
+@app.get("/api/flower")
+def api_flower():
+    """The physical flower's state now (face, head, leaves, screen, badge), for its twin."""
+    try:
+        with urllib.request.urlopen(FLOWER_URL + "/api/state", timeout=1.5) as r:
+            st = json.loads(r.read().decode())
+        st["ok"] = True
+        return jsonify(st)
+    except (urllib.error.URLError, OSError, ValueError):
+        return jsonify({"ok": False, "error": "flower not reachable"})
+
+
+SERVICES = ("sunflower", "dlight-web", "badge-dock")
+_net = {"at": 0.0, "weather": None}
+
+
+def _service(name):
+    """The Pi runs them as user services (systemctl --user); fall back to system ones."""
+    state = "unknown"
+    for scope in (["--user"], []):
+        try:
+            out = subprocess.run(["systemctl", *scope, "is-active", name], capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        state = out.stdout.strip() or state
+        if state == "active":
+            break
+    return state
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _weather_ok():
+    """Can the Pi reach the weather service? Checked at most every 5 minutes."""
+    if time.time() - _net["at"] > 300:
+        try:
+            urllib.request.urlopen("https://api.open-meteo.com/v1/forecast?latitude=40.75&longitude=-73.95"
+                                   "&current=temperature_2m", timeout=3).close()
+            _net["weather"] = True
+        except (urllib.error.URLError, OSError):
+            _net["weather"] = False
+        _net["at"] = time.time()
+    return _net["weather"]
+
+
+@app.get("/api/devices")
+def api_devices():
+    now = time.time()
+    up = _read("/proc/uptime")
+    temp = _read("/sys/class/thermal/thermal_zone0/temp")
+    try:
+        with urllib.request.urlopen(FLOWER_URL + "/api/state", timeout=1.5) as r:
+            fl = json.loads(r.read().decode())
+    except (urllib.error.URLError, OSError, ValueError):
+        fl = None
+    live_pt = live.latest()
+    seen = max(pollers.values()) if pollers else None
+    events = store.snapshot()["events"]
+    try:
+        import talk
+        key, prov = bool(talk.api_key()), talk.provider()
+    except Exception:
+        key, prov = False, None
+    return jsonify({
+        "now": now,
+        "pi": {"services": {n: _service(n) for n in SERVICES},
+               "uptime_s": float(up.split()[0]) if up else None,
+               "cpu_c": round(int(temp) / 1000, 1) if temp and temp.isdigit() else None,
+               "flower_ok": fl is not None,
+               "flower_mode": fl and fl.get("mode"), "flower_face": fl and fl.get("face"),
+               "data_folder": FLOWER_DATA},
+        "badge": {"docked": fl and fl.get("badge_docked"), "info": (fl or {}).get("badge") or {},
+                  "transfer": fl and fl.get("transfer"),
+                  "live": live_pt, "last_feed": next((e for e in reversed(events) if e["type"] == "feed"), None)},
+        "jarvis": {"last_poll": seen, "ago_s": None if seen is None else round(now - seen, 1),
+                   "last_joy": next((e["at"] for e in reversed(events) if e["type"] == "joy"), None)},
+        "internet": {"ai_key": key, "provider": prov, "weather": _weather_ok(),
+                     "last_ai": next((e["at"] for e in reversed(events)
+                                      if e["type"] in ("chat", "morning", "summary")), None)},
+        "events": events[-40:],
+    })
+
+
+@app.get("/api/day/<date>")
+def api_day(date):
+    """One day for the calendar: hour by hour, the numbers, and what the flower said."""
+    d = flower.days().get(date)
+    evs = [e for e in store.snapshot()["events"] if (e.get("date") or time.strftime("%Y-%m-%d", time.localtime(e["at"]))) == date]
+    out = {"date": date, "recorded": d is not None,
+           "morning": next((e for e in reversed(evs) if e["type"] == "morning"), None),
+           "summary": next((e for e in reversed(evs) if e["type"] == "summary"), None),
+           "chats": [e for e in evs if e["type"] == "chat"]}
+    if d:
+        out.update({"sun": round(d["sun_minutes"]), "max_lux": round(d["max_lux"]), "peak_time": d["peak_time"],
+                    "max_uvi": d["max_uvi"], "first_sun": d["first_sun"], "last_sun": d["last_sun"],
+                    "samples": d["samples"],
+                    "hourly": [{"hour": h["hour"], "sun": round(h["sun_minutes"]),
+                                "lux": round(h["lux_sum"] / h["n"]) if h["n"] else None} for h in d["hourly"]]})
+    return jsonify(out)
+
+
+@app.get("/api/chats")
+def api_chats():
+    return jsonify([e for e in store.snapshot()["events"] if e["type"] == "chat"][-60:])
+
+
+@app.get("/classic")
+def classic():
+    return send_from_directory(app.static_folder, "classic.html")
 
 # --- demo -------------------------------------------------------------------------
 

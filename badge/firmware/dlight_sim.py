@@ -48,5 +48,6 @@ def day(kind, now_min):
     return out, gap
 
 
-def bright_minutes(records, bright_lux=1000):
-    return sum(1 for lux, _ in records if lux >= bright_lux)
+def bright_minutes(records, bright_lux=1000, full_lux=10000):
+    """Sun minutes: each record (one minute) counts by how strong its light was."""
+    return sum(min(1.0, lux / full_lux) for lux, _ in records if lux >= bright_lux)

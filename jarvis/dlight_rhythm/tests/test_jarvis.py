@@ -173,6 +173,29 @@ class JarvisMainTest(unittest.TestCase):
         self.assertIn("unlock", text)
         self.assertIn("replay", text)
 
+    def test_double_click_plays_a_round_before_the_goal(self):
+        obs = {}
+
+        def driver(play, press):
+            time.sleep(0.5)                             # 29 minutes: locked
+            press()
+            time.sleep(1.0)                             # a single press: nothing
+            obs["single"] = play.n
+            press()
+            press()                                     # double-click: a round now
+            U.wait_until(lambda: play.n >= 1, 5.0)
+            time.sleep(0.3)
+            obs["double"] = play.n
+
+        code, play = self.run_main(self.base_args(), ["B"], driver)
+        self.assertEqual(code, 0, self.output[-2000:])
+        self.assertEqual(obs["single"], 0, "one press before the goal must not play")
+        self.assertEqual(obs["double"], 1, "a double-click must play a round at once")
+        with open(self.state_path) as f:
+            data = json.load(f)
+        self.assertIsNone(data.get("last_unlock_day"), "a double-click is not the Unlock")
+        self.assertEqual([r["kind"] for r in data["rounds"]], ["forced"])
+
     def test_restart_same_day_does_not_unlock_again(self):
         self.web.set_state(today_sun=40)
 

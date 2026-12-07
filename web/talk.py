@@ -16,6 +16,7 @@ Key: the environment variable GROQ_API_KEY, or the file ~/dlight_badge/groq_key.
 import base64
 import json
 import os
+import random
 import re
 import subprocess
 import tempfile
@@ -39,11 +40,13 @@ MEMORY_IDLE_S = 120        # forget the conversation after 2 minutes of silence
 MEMORY_TURNS = 6           # remember this many exchanges at most
 
 SYSTEM = """You are D-Light, a small robotic sunflower on the user's desk. You "eat" the
-sunlight the user collects with a light badge they wear during the day. You are cheerful,
-warm and a little dramatic, like a pet plant. Rules:
+sunlight the user collects with a light badge they wear during the day. Your personality:
+a witty, playful houseplant with the timing of a stand-up comedian. You love sun puns and
+plant jokes (photosynthesis, leaves, roots, "soaking it up"), you are a little dramatic about
+food (sunlight), and you tease the user gently, never meanly. Warm first, funny second. Rules:
 - Answer whatever the user asks: the weather, their sunlight, everyday questions, general
-  knowledge, a joke, small talk. Actually answer the question first; you may add one short
-  sunflower-flavoured remark after.
+  knowledge, a joke, small talk. Actually answer the question first, then add one short
+  funny sunflower-flavoured line (a pun or a playful jab). One joke per answer, not more.
 - Answer in at most 3 short sentences (under 60 words). Your words are spoken aloud.
 - Plain words only: no lists, emoji, markdown or symbols. Write temperatures as words for
   speaking, like "52 degrees" (Fahrenheit; never "52 F"), and times like "4:30 p.m.".
@@ -376,19 +379,23 @@ symbols, temperatures as words like "52 degrees", times like "2 p.m.". "title" i
 characters, "body" at most two short lines (about 40 characters in all, use \n between them);
 both are shown on a small screen."""
 
-MORNING_ASK = """The user just took their light badge off the dock: their day starts now. Greet them
-and plan the day in 3 or 4 short sentences, under 70 words:
-1. Today's weather for sunlight: how many hours of sunshine, the UV index, and the best time to
-   go outside (use the weather data).
-2. Suggest ONE specific outdoor activity that fits this weather and time of year (for example a
-   walk to get coffee, lunch on a sunny bench, a bike ride); put it in "activity" too (a few words).
-3. Remind them of today's goal: {goal} minutes of bright light (use exactly this number).
-Today's numbers: about {sunshine:.0f} hours of sunshine (say it as a whole number), max UV {uvi:.0f},
-best time {best}."""
+MORNING_ASK = """The user just took their light badge off the dock: their day starts now. Give them a
+funny morning brief, like a radio morning show host who is a sunflower, in 4 or 5 short sentences,
+under 90 words. Do not start with "Good morning" and do not say you are looking at the sky; open
+with a playful hook instead. Cover, in order:
+1. Today ({weekday}): the sky ({sky}), high {high} and low {low} degrees, about {sunshine:.0f} hours of
+   sunshine (say it as a whole number), max UV {uvi:.0f}, sunrise {sunrise} and sunset {sunset}.
+2. The best time to go outside: {best}.
+3. ONE specific outdoor activity that fits this weather and time of year (for example a walk to get
+   coffee, lunch on a sunny bench); put it in "activity" too (a few words).
+4. Today's goal: {goal} minutes of bright light (use exactly this number), with a joke about it.
+"title" is a short fun headline for the screen (for example "Sun Report")."""
 
 SUMMARY_ASK = """The user just docked their badge and you ate the sunlight it collected. Today they got
 {got} minutes of bright light and the goal is {goal} minutes: use exactly these two numbers (they are
-newer than the sunlight data above). Give them the day's summary in 3 to 5 short sentences, under 85 words:
+newer than the sunlight data above). Give them the day's summary in 3 to 5 short sentences, under 85 words,
+in your playful voice: a joke about the meal you just ate (the sunlight) is welcome, but be kind if
+they missed the goal:
 1. How many minutes of bright light they got today compared with the goal ({got} of {goal} minutes).
 2. One concrete, friendly suggestion (for example when to go out tomorrow, using tomorrow's weather).
 3. {vitd}
@@ -428,8 +435,10 @@ def morning_rules(goal, f):
         body = f"Sun ~{f['sunshine_h']:.0f}h, UV {f['max_uvi']:.0f}\nBest: {f['best_time']}"
     else:
         sun, act, body = "I couldn't reach the weather today.", "a short walk at lunchtime", f"Goal: {goal} min"
-    return {"title": "Good morning!", "body": body, "activity": act,
-            "speech": f"Good morning! {sun} How about {act}? Today's goal is {goal} minutes of bright light."}
+    return {"title": "Sun Report", "body": body, "activity": act,
+            "speech": f"Rise and shine, it's your favourite houseplant with the sun report. {sun} "
+                      f"How about {act}? Today's goal is {goal} minutes of bright light. "
+                      f"I'll be right here, photosynthesizing my patience."}
 
 
 def morning_plan(state, goal, key):
@@ -437,8 +446,13 @@ def morning_plan(state, goal, key):
     f = weather_facts(0)
     if key and provider() == "gemini":
         try:
+            import datetime as _dt
             ask = MORNING_ASK.format(goal=goal, sunshine=f["sunshine_h"] if f else 0,
-                                     uvi=f["max_uvi"] if f else 0, best=f["best_time"] if f else "midday")
+                                     uvi=f["max_uvi"] if f else 0, best=f["best_time"] if f else "midday",
+                                     weekday=_dt.date.today().strftime("%A, %B %d"),
+                                     sky=(f or {}).get("sky", "unknown"),
+                                     high=round((f or {}).get("high_f") or 0), low=round((f or {}).get("low_f") or 0),
+                                     sunrise=(f or {}).get("sunrise", "?"), sunset=(f or {}).get("sunset", "?"))
             return {**_speech_call(ask, state, key), "source": "gemini", "weather": f}
         except (RuntimeError, OSError, ValueError, KeyError) as e:
             print(f"  [talk] morning plan from rules ({e})")
@@ -447,7 +461,8 @@ def morning_plan(state, goal, key):
 
 def summary_rules(got, goal, extra_lines=()):
     if got >= goal:
-        speech = f"You got {got} minutes of bright light today, and your goal was {goal}. Goal reached, I'm glowing!"
+        speech = (f"You got {got} minutes of bright light today, and your goal was {goal}. Goal reached! "
+                  f"I'm so full of sunshine I could power a small lamp.")
         title, body = "Goal reached!", f"{got} / {goal} min"
     else:
         speech = (f"You got {got} of your {goal} minutes of bright light today. Tomorrow, try to step out "
@@ -475,6 +490,119 @@ def day_summary(state, got, goal, key, notes=(), first=()):
         except (RuntimeError, OSError, ValueError, KeyError) as e:
             print(f"  [talk] summary from rules ({e})")
     return {**summary_rules(got, goal, list(first)), "source": "rules", "low": low}
+
+
+# --- the day's story (one click on the knob) ----------------------------------------------
+
+STORY_MOMENTS = ("intro", "morning", "peak", "stretch", "total", "verdict")
+
+STORY_ASK = """The user clicked your knob: tell them the story of their day in sunlight, out loud,
+like a friend recapping the day, warm and a bit funny. These are the facts (do not read them out
+like a list or a dashboard):
+- first bright light: {first}
+- brightest moment: {peak} ({bright_words})
+- longest time in bright light without a break: {longest} minutes
+- last bright light: {last}
+- total bright minutes today: {total}; their goal: {goal}
+Rules:
+- 4 to 6 short sentences, under 75 words in all, each sentence its own beat.
+- Natural spoken English: say times the way people do ("around half past eight", "right at
+  lunchtime", "mid-afternoon"), round minutes ("about forty minutes"). Never say "lux" or a
+  light reading; describe brightness in plain words instead.
+- Say the total and the goal once, as exact numbers ({total} and {goal}).
+- One playful sunflower joke somewhere. Kind if they missed the goal, with one simple tip.
+- Skip a fact that is empty or zero.
+Return JSON: "beats" = list of {{"moment", "text"}}; moment is one of intro, morning, peak,
+stretch, total, verdict, in the order they happen in the story."""
+
+STORY_SCHEMA = {"type": "OBJECT", "required": ["beats"], "properties": {"beats": {
+    "type": "ARRAY", "items": {"type": "OBJECT", "required": ["moment", "text"], "properties": {
+        "moment": {"type": "STRING", "enum": list(STORY_MOMENTS)}, "text": {"type": "STRING"}}}}}}
+
+
+def time_words(h, m):
+    """8:24 -> 'around half past eight in the morning'; 12:27 -> 'right around lunchtime'."""
+    if 11 <= h < 14 and (h, m) >= (11, 30) and (h, m) <= (13, 30):
+        return "right around lunchtime"
+    hh = h % 12 or 12
+    nxt = (h + 1) % 12 or 12
+    names = ("twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+             "ten", "eleven", "twelve")
+    if m < 8:
+        t = f"around {names[hh]}"
+    elif m < 23:
+        t = f"around quarter past {names[hh]}"
+    elif m < 38:
+        t = f"around half past {names[hh]}"
+    elif m < 53:
+        t = f"around quarter to {names[nxt]}"
+    else:
+        t = f"around {names[nxt]}"
+    part = "in the morning" if h < 12 else "in the afternoon" if h < 17 else "in the evening"
+    return f"{t} {part}"
+
+
+def bright_words(lux):
+    if lux >= 50000:
+        return "full summer-sun bright"
+    if lux >= 20000:
+        return "proper sunny-day bright"
+    if lux >= 5000:
+        return "nice and bright, like outside on a cloudy day"
+    if lux >= 1000:
+        return "just bright enough to count"
+    return "pretty dim"
+
+
+def _about(n):
+    return n if n < 10 else int(5 * round(n / 5))
+
+
+def story_rules(f, goal):
+    """The day's story without AI: the same beats, in plain spoken words."""
+    total = f["total"]
+    beats = [("intro", random.choice(("Okay, here's your day, from my point of view.",
+                                      "Story time! Here's how your day tasted.")))]
+    if total == 0:
+        beats.append(("total", f"Today you got zero bright minutes, and the goal was {goal}."))
+        beats.append(("verdict", "I'm basically a cave plant today. Tomorrow, just ten minutes outside "
+                                 "around lunch would make my week."))
+        return beats
+    beats.append(("morning", f"You caught your first real light {time_words(*f['first_hm'])}."))
+    beats.append(("peak", f"The best part was {time_words(*f['peak_hm'])}, when it got "
+                          f"{bright_words(f['peak_lux'])}. I nearly fainted."))
+    if f["longest"] >= 5:
+        beats.append(("stretch", f"You stayed out about {_about(f['longest'])} minutes in one go. "
+                                 "That was my favourite meal."))
+    beats.append(("total", f"Altogether that's {total} minutes of good light, and your goal was {goal}."))
+    if total >= goal:
+        beats.append(("verdict", "So we did it. I'm full, happy, and a little bit glowing."))
+    else:
+        beats.append(("verdict", f"That's {goal - total} short, so tomorrow let's sneak out around lunchtime."))
+    return beats
+
+
+def day_story(f, goal, key):
+    """[(moment, text)] and the source ('gemini' or 'rules'). f: the flower's facts about today."""
+    if key and provider() == "gemini" and f["total"] > 0:
+        try:
+            ask = STORY_ASK.format(first=time_words(*f["first_hm"]), peak=time_words(*f["peak_hm"]),
+                                   bright_words=bright_words(f["peak_lux"]), longest=f["longest"],
+                                   last=time_words(*f["last_hm"]), total=f["total"], goal=goal)
+            body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
+                    "contents": [{"role": "user", "parts": [{"text": ask}]}],
+                    "generationConfig": {"temperature": 0.9, "maxOutputTokens": 600,
+                                         "responseMimeType": "application/json", "responseSchema": STORY_SCHEMA}}
+            out = _gemini_json(body, key, timeout=12)
+            beats = [(b.get("moment") if b.get("moment") in STORY_MOMENTS else "intro",
+                      re.sub(r"[*_#`]", "", str(b.get("text", ""))).strip()) for b in out.get("beats") or []]
+            beats = [b for b in beats if b[1]]
+            if len(beats) >= 3 and not re.search(r"\blux\b", " ".join(t for _, t in beats), re.I):
+                return beats, "gemini"
+            print("  [talk] story from rules (the AI's story was too short or read out numbers)")
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            print(f"  [talk] story from rules ({e})")
+    return story_rules(f, goal), "rules"
 
 
 class Conversation:

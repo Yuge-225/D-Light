@@ -544,6 +544,7 @@ def draw_idle(img, today_sun: float | None, goal: float, unlocked_today: bool, o
         left = max(0, math.ceil(goal - sun))
         st.para(f"Reach {goal:g} sun minutes to unlock the dance!", msg_f, INK, max_lines=3)
         st.text(f"{left} more to go", font(max(7, round(11 * k)), mono=True), SUN)
+        st.text("Double-click to play now", font(max(7, round(10 * k))), MUTED)
     if notice:
         st.text(notice, font(max(7, round(11 * k)), bold=True), BAD)
     if ip:

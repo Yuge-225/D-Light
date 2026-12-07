@@ -125,6 +125,8 @@ class Face:
         self.shown_at = 0.0               # when the current face started (its animation's t = 0)
         self._last_tick = -1e9
         self._last_bytes = None           # the frame on the OLED now, to skip writes that change nothing
+        self._fails, self._retry_at = 0, 0.0  # failed writes in a row; no write before this time
+        self.ok = not sim                 # the OLED took the last frame
         if not sim:
             import board
             import adafruit_ssd1306
@@ -138,15 +140,36 @@ class Face:
             except (OSError, ValueError) as e:   # unplugged (ValueError = no answer at the address): keep running, print faces
                 print(f"  [face] OLED not found on mux ch {C.OLED_MUX_CHANNEL} ({e}); faces go to the log")
                 self.sim = True
+                self.ok = False
 
     def _push(self, img):
+        """Write a frame. A failed write (a glitch on the shared I2C bus, a loose cable) no
+        longer turns the OLED off for good: it waits a moment, sets the display up again and
+        carries on. Only after many failures in a row does it give up (faces to the log)."""
+        import time
+        now = time.monotonic()
+        if now < self._retry_at:
+            return
         try:
+            if self._fails:
+                self.oled.init_display()          # after a glitch the display may need its setup again
             self.oled.image(img)
             self.oled.show()
             self._last_bytes = img.tobytes()
-        except OSError as e:                     # cable came loose while running
-            print(f"  [face] OLED write failed ({e}); faces go to the log from now on")
-            self.sim = True
+            if self._fails:
+                print(f"  [face] OLED back after {self._fails} failed write(s)")
+            self._fails = 0
+            self.ok = True
+        except OSError as e:
+            self._fails += 1
+            self.ok = False
+            self._last_bytes = None
+            if self._fails in (1, 10):
+                print(f"  [face] OLED write failed ({e}); trying again")
+            if self._fails >= 200:                # gone for real: faces go to the log
+                print("  [face] OLED keeps failing; faces go to the log from now on")
+                self.sim = True
+            self._retry_at = now + min(5.0, 0.5 * self._fails)
 
     def show(self, face: str):
         if face == self.current:

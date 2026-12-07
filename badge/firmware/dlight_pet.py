@@ -169,28 +169,8 @@ def draw(bitmap, progress, frame, bright_now=False, level=None):
     _last[1] = new
 
 
-def transfer_pixels(frame, progress):
-    """'Sending sunlight': little suns fall toward the USB plug at the bottom of the
-    screen (the badge hangs USB end down, into the flower's cable)."""
-    out = {}
-    # plug at the bottom centre
-    for y in range(29, 34):
-        for x in range(11, 16):
-            out[(x, y)] = LIGHT if y >= 31 else SEED
-    # cable fill: rises with progress
-    for y in range(0, int(round(4 * min(1.0, progress)))):
-        out[(13, 33 - y)] = SUN
-    # falling suns, drifting to the plug
-    for i, x0 in enumerate((4, 9, 17, 22, 13)):
-        y = (frame * 2 + i * 7) % 28
-        x = x0 + (13 - x0) * y / 28.0
-        _disc(out, x, y, 1.3, SUN)
-    return {k: v for k, v in out.items() if 0 <= k[0] < W and 0 <= k[1] < H}
-
-
-def draw_transfer(bitmap, frame, progress):
-    """Paint one 'sending' frame (same change-only drawing as draw())."""
-    new = transfer_pixels(frame, progress)
+def _paint(bitmap, new):
+    """Change-only drawing shared by every scene (redraws are slow on the badge)."""
     if _last[0] is not bitmap:
         bitmap.fill(BG)
         _last[0], _last[1] = bitmap, {}
@@ -202,3 +182,95 @@ def draw_transfer(bitmap, frame, progress):
         if prev.get(k) != c:
             bitmap[k[0], k[1]] = c
     _last[1] = new
+
+
+def absorb_pixels(frame, level=1.0, charge=0.0):
+    """'Soaking up sunlight': a big sun at the top pours light drops into a wide-open,
+    happy flower. level = live light 0..1 (a brighter light, a bigger sun and faster drops).
+    charge = today's sun minutes / the goal: the bar on the left, filled by how much light
+    was really taken in (brighter light fills it faster); sparkles once the goal is met."""
+    out = {}
+    lv = max(0.0, min(1.0, level))
+    # pot and stem
+    for y in range(29, 34):
+        inset = (y - 29) // 2
+        for x in range(8 + inset, 19 - inset):
+            out[(x, y)] = POT
+    for x in range(7, 20):
+        out[(x, 28)] = POT
+    for y in range(24, 28):
+        out[(13, y)] = STEM
+    wig = 1 if frame % 4 < 2 else 0                      # the leaves flap: it is delighted
+    for (x, y) in ((11, 26 - wig), (10, 25 - wig), (15, 26 - wig), (16, 25 - wig)):
+        out[(x, y)] = STEM
+    # the flower, petals pulsing as it drinks
+    cx, cy = 13, 19
+    r = 4.4 + (0.7 if frame % 4 < 2 else 0.0)
+    _disc(out, cx, cy, r, PETAL)
+    _disc(out, cx, cy, r * 0.55, SEED)
+    out[(cx - 1, cy - 1)] = out[(cx + 1, cy - 1)] = LIGHT   # ^ ^
+    out[(cx - 2, cy)] = out[(cx + 2, cy)] = LIGHT
+    out[(cx, cy + 1)] = LIGHT                               # an "o": slurp
+    # the sun, rays turning
+    sx, sy = 13, 4
+    sr = 2.2 + 1.0 * lv
+    _disc(out, sx, sy, sr, SUN)
+    n = int(round(sr + 2 + lv))
+    dirs = ((1, 0), (-1, 0), (1, 1), (-1, 1)) if frame % 2 == 0 else ((2, 1), (-2, 1), (0, 1), (1, -1))
+    for dx, dy in dirs:
+        for k in range(int(sr) + 1, n + 1):
+            out[(sx + dx * k, sy + dy * k // max(1, abs(dx) if dx else 1))] = SUN
+    # drops of light falling from the sun into the flower
+    speed = 1 + int(lv > 0.6)
+    for i, x0 in enumerate((7, 10, 16, 19)):
+        f = ((frame * speed + i * 3) % 10) / 10.0
+        x = int(round(x0 + (cx - x0) * f))
+        y = int(round(sy + sr + 1 + (cy - r - sy - sr - 1) * f))
+        out[(x, y)] = LIGHT
+        if f > 0.15:
+            out[(x, y - 1)] = SUN
+    # the progress bar on the left (two cells wide), the top cell blinking as it fills
+    c = max(0.0, min(1.0, charge))
+    top = 30 - int(c * 22)
+    for y in range(8, 31):
+        col = SUN if y > top or (y == top and (c >= 1.0 or frame % 2 == 0)) else PETAL_DIM
+        if c >= 1.0:
+            col = LIGHT if (y + frame) % 6 == 0 else SUN
+        out[(0, y)] = out[(1, y)] = col
+    if c >= 1.0 and frame % 4 < 2:
+        for (px, py) in ((5, 12), (22, 11), (21, 24), (5, 23)):
+            out[(px, py)] = SPARK
+            out[(px - 1, py)] = out[(px + 1, py)] = out[(px, py - 1)] = out[(px, py + 1)] = SPARK
+    return {k: v for k, v in out.items() if 0 <= k[0] < W and 0 <= k[1] < H}
+
+
+def draw_absorb(bitmap, frame, level=1.0, charge=0.0):
+    _paint(bitmap, absorb_pixels(frame, level, charge))
+
+
+def transfer_pixels(frame, progress):
+    """'Sending sunlight': little suns fall toward the USB plug at the bottom of the
+    screen (the badge hangs USB end down, into the flower's cable); a bar fills."""
+    out = {}
+    # progress bar across the top
+    done = int(round(25 * max(0.0, min(1.0, progress))))
+    for x in range(1, 26):
+        out[(x, 0)] = out[(x, 1)] = SUN if x <= done else PETAL_DIM
+    # plug at the bottom centre
+    for y in range(29, 34):
+        for x in range(11, 16):
+            out[(x, y)] = LIGHT if y >= 31 else SEED
+    # cable fill: rises with progress
+    for y in range(0, int(round(4 * min(1.0, progress)))):
+        out[(13, 33 - y)] = SUN
+    # falling suns, drifting to the plug
+    for i, x0 in enumerate((4, 9, 17, 22, 13)):
+        y = 3 + (frame * 2 + i * 7) % 25
+        x = x0 + (13 - x0) * y / 28.0
+        _disc(out, x, y, 1.3, SUN)
+    return {k: v for k, v in out.items() if 0 <= k[0] < W and 0 <= k[1] < H}
+
+
+def draw_transfer(bitmap, frame, progress):
+    """Paint one 'sending' frame (same change-only drawing as draw())."""
+    _paint(bitmap, transfer_pixels(frame, progress))

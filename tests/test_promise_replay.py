@@ -20,7 +20,7 @@ def flower(tmp_path):
 
 
 def test_promise_is_the_days_target():
-    day = make_day("cloudy")                     # about 41 bright minutes
+    day = make_day("cloudy")                     # about 25 sun minutes (weighted by strength)
     easy, hard = summarize(day, target_min=20), summarize(day, target_min=120)
     assert easy.target_min == 20 and hard.target_min == 120
     assert easy.score > hard.score and easy.state == "happy"
@@ -46,11 +46,11 @@ def test_morning_asks_for_promise_and_knob_sets_it(tmp_path, capsys):
 def test_reaction_and_night_compare_with_promise(tmp_path, capsys):
     f = flower(tmp_path)
     f.handle_command("promise 60")
-    f.handle_command("h cloudy")                 # ~41 min < 60
-    assert "You promised 60 minutes and got 41 so far." in capsys.readouterr().out
+    f.handle_command("h cloudy")                 # ~25 sun min < 60 (weighted by strength)
+    assert "You promised 60 minutes and got 25 so far." in capsys.readouterr().out
     f.handle_command("n")
     out = capsys.readouterr().out
-    assert "You promised 60 minutes and got 41." in out and "Tomorrow's promise? Maybe 60" in out
+    assert "You promised 60 minutes and got 25." in out and "Tomorrow's promise? Maybe 60" in out
 
 
 def test_kept_promise_suggests_a_bit_more():
@@ -76,7 +76,7 @@ def test_badge_taken_off_during_the_day(tmp_path, capsys, monkeypatch):
 def test_replay_timeline_and_flower(tmp_path, capsys):
     frames = replay.timeline(make_day("cloudy"))
     assert frames[0]["clock"] == "07:00" and len(frames) == 48
-    assert frames[-1]["total_bright_min"] == summarize(make_day("cloudy")).bright_minutes
+    assert round(frames[-1]["total_bright_min"], 1) == summarize(make_day("cloudy")).bright_minutes
     assert any(fr["outside"] for fr in frames) and all(0 <= fr["level"] <= 1 for fr in frames)
     assert replay.light_level(1) == 0 and replay.light_level(20000) == 1
     f = flower(tmp_path)
@@ -90,7 +90,7 @@ def test_replay_timeline_and_flower(tmp_path, capsys):
 
 def test_api_for_the_laptop_app(tmp_path):
     f = flower(tmp_path)
-    f.handle_command("promise 40")
+    f.handle_command("promise 20")   # a cloudy day: ~25 sun min
     f.handle_command("h cloudy")
     C.SYNC_PORT, port = 0, C.SYNC_PORT          # any free port
     try:
@@ -100,9 +100,9 @@ def test_api_for_the_laptop_app(tmp_path):
         C.SYNC_PORT = port
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     st = json.load(urllib.request.urlopen(base + "/api/state"))
-    assert st["promise_min"] == 40 and st["today"]["state"] == "happy" and len(st["week"]) == 7
+    assert st["promise_min"] == 20 and st["today"]["state"] == "happy" and len(st["week"]) == 7
     td = json.load(urllib.request.urlopen(base + "/api/today"))
-    assert len(td["timeline"]) == 48 and td["target_min"] == 40
+    assert len(td["timeline"]) == 48 and td["target_min"] == 20
     post = lambda path, body: json.load(urllib.request.urlopen(urllib.request.Request(
         base + path, json.dumps(body).encode(), {"Content-Type": "application/json"})))
     assert post("/api/promise", {"minutes": 50})["ok"] and f.events.get_nowait() == ("promise", 50)
@@ -136,7 +136,7 @@ def test_web_page_and_badge_info(tmp_path):
 
 def test_oled_card_comes_and_goes(tmp_path, capsys):
     f = flower(tmp_path)
-    f.handle_command("promise 40")
+    f.handle_command("promise 20")   # a cloudy day: ~25 sun min
     f.handle_command("h cloudy")
     face = f.face.current
     f.oled_card(f._card_next + 1)

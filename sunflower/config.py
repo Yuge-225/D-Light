@@ -71,7 +71,10 @@ NIGHT_START_H = 20
 
 # --- Sunlight model -----------------------------------------------------------
 # Light (for mood / body clock)
-BRIGHT_LUX = 1000            # outdoor daylight, even on a cloudy day
+BRIGHT_LUX = 1000            # outdoor daylight, even on a cloudy day: from here a minute starts to count
+SUN_FULL_LUX = 10000         # a minute counts in full from here (sunny daylight); in between, in
+                             # proportion (1,000 lux = 0.1 min, 5,000 = 0.5): sun minutes follow
+                             # how strong the light was, not only how long
 BRIGHT_TARGET_MIN = 30       # minutes of bright light that count as "enough"
 # UV → vitamin D (rough estimate only, NOT a medical measurement)
 UVI_TO_W_M2 = 0.025          # 1 UV index = 25 mW/m² erythemally weighted

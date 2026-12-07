@@ -10,6 +10,15 @@ from .. import config as C
 HAPPY, OKAY, DROOPY, TOO_MUCH = "happy", "okay", "droopy", "too_much"
 
 
+def sun_weight(lux: float) -> float:
+    """How much one minute in this light counts: 0 below BRIGHT_LUX (indoors), then in
+    proportion up to a full minute at SUN_FULL_LUX and above. The same rule everywhere
+    (flower, web page, badge, bridge)."""
+    if lux < C.BRIGHT_LUX:
+        return 0.0
+    return min(1.0, lux / C.SUN_FULL_LUX)
+
+
 @dataclass
 class Sample:
     t: float    # Unix epoch seconds
@@ -45,10 +54,11 @@ def summarize(samples: list[Sample], target_min: float | None = None) -> DaySumm
             dt = min(samples[i + 1].t - s.t, C.SAMPLE_GAP_CAP_S)
         else:
             dt = 60.0
-        if s.lux >= C.BRIGHT_LUX:
-            bright_s += dt
+        w = sun_weight(s.lux)                # sun minutes: weighted by how strong the light was
+        if w:
+            bright_s += dt * w
             if datetime.fromtimestamp(s.t).hour < 12:
-                morning_bright_s += dt
+                morning_bright_s += dt * w
         dose_j += max(s.uvi, 0.0) * C.UVI_TO_W_M2 * dt
 
     vitd = dose_j / C.MED_J_M2 * C.EXPOSED_SKIN_FRACTION * C.FULL_BODY_MED_IU

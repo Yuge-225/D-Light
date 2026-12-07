@@ -57,13 +57,18 @@ PET_FRAME_S = 0.15  # the little sunflower's animation step
 SYNCED_SHOW_S = 3  # the "Sent!" animation after the flower got the data
 FLIP_AFTER_S = 0.6  # presses this soon after the screen came on do not flip the page (waking press)
 DEMO_SHOW_S = 4  # how long the screen stays on after a demo day is cancelled
+ABSORB_IN = 2  # live readings in bright light in a row before the "soaking up" screen
+ABSORB_OUT_S = 3.0  # this long without bright light and the screen goes back to today's
+SOAK_MAX_S = 3600  # off the dock the soaking screen stays while the light does (1 h at most)
 # A button that woke the badge was already down before this program started.
 # Start-up time is not measured (after a real deep sleep it is about a second,
 # after a simulated one much less), so the press is counted from this long
 # before CODE_START. From real sleep the hold is therefore nearer 3 s than 2.
 WAKE_CREDIT_S = 0.5
 WORN_ROTATION = 90  # degrees; the badge hangs with the USB-C end down, so the screen is portrait
-BRIGHT_LUX = 1000  # the sunflower counts a minute as bright from this level up
+BRIGHT_LUX = 1000  # from this level up a minute starts to count as sun...
+SUN_FULL_LUX = 10000  # ...in proportion, and in full from here (the sunflower's rule: sun
+                      # minutes follow how strong the light was, not only how long)
 LOW_BAT_V = 3.50  # below this, records carry FLAG_LOW_BAT
 STOP_BAT_V = 3.35  # below this, nothing is written (a brown-out mid-write could lose the NVM block)
 LOW_BAT_RETRY_S = 300
@@ -281,8 +286,12 @@ def status_text():
     return " ".join(parts)
 
 
+last_lux = 0.0  # the light of the last stored record
+
+
 def take_sample(after_reset=False):
     """Read the sensor and store one record. Returns a short note."""
+    global last_lux
     on_battery = not supervisor.runtime.usb_connected
     v, _ = battery()
     if on_battery and v is not None and v < STOP_BAT_V:
@@ -293,23 +302,33 @@ def take_sample(after_reset=False):
     if store.error:
         return "not stored: " + store.error
     seq = store.append(als, uvs, flags, after_reset)
+    last_lux = dlight_log.lux(als)
     return "stored #%d als=%d uvs=%d flags=%d%s%s" % (
         seq, als, uvs, flags, " (after reset)" if after_reset else "",
         " overwrote oldest" if store.overwritten else "")
 
 
 # -------------------------------------------------------------- status screen
+def sun_weight(lux):
+    """How much one minute in this light counts: 0 below BRIGHT_LUX, then in proportion up
+    to a full minute at SUN_FULL_LUX (the same rule as the sunflower and the web page)."""
+    if lux < BRIGHT_LUX:
+        return 0.0
+    return min(1.0, lux / SUN_FULL_LUX)
+
+
 def bright_minutes(since=0):
-    """Stored records at BRIGHT_LUX or more, from seq `since` on: minutes of bright light
-    (since the last clear, or today when `since` = today_seq). One NVM read, like
-    Store.records(), but without building a list."""
+    """Sun minutes in the stored records from seq `since` on (since the last clear, or today
+    when `since` = today_seq): each record (one minute) counts by how strong its light was.
+    One NVM read, like Store.records(), but without building a list."""
     raw = bytes(store.nvm[0:store.size])
     limit = BRIGHT_LUX / dlight_log.LUX_PER_COUNT
-    n = 0
+    n = 0.0
     for seq in range(max(store.first_seq, since), store.next_seq):
         off = store._slot_offset(seq)
-        if (int.from_bytes(raw[off:off + 3], "little") & dlight_log.ALS_MAX) >= limit:
-            n += 1
+        als = int.from_bytes(raw[off:off + 3], "little") & dlight_log.ALS_MAX
+        if als >= limit:
+            n += sun_weight(dlight_log.lux(als))
     return n
 
 
@@ -326,10 +345,10 @@ def _status_rows():
         if goal and not demo:  # today vs the promise made at the sunflower
             got = bright_minutes(today_seq)
             rows.append(("today/goal", 2, 0xFFFFFF))
-            rows.append(("%d/%d" % (got, goal), 3, 0x6FE07A if got >= goal else 0xFFD34D))
+            rows.append(("%d/%d" % (round(got), goal), 3, 0x6FE07A if got >= goal else 0xFFD34D))
         else:
             rows.append(("bright", 2, 0xFFFFFF))
-            rows.append(("%d min" % bright_minutes(), 3, 0xFFD34D))
+            rows.append(("%d min" % round(bright_minutes()), 3, 0xFFD34D))
         if store.count:
             seq, als, uvs, flags = store.last()
             rows.append(("%.0f lux" % dlight_log.lux(als), 2, 0xFFFFFF))
@@ -375,7 +394,7 @@ def _draw_pet():
     title = ("DEMO " + dlight_demo.name(demo).upper(), 0xFF8800) if demo else ("D-Light", 0xFFD34D)
     root = displayio.Group()
     root.append(label.Label(terminalio.FONT, text=title[0], scale=2, color=title[1], x=4, y=12))
-    mins = "%d/%d min" % (got, g_) if g_ else "%d min" % got
+    mins = "%d/%d min" % (round(got), g_) if g_ else "%d min" % round(got)
     root.append(label.Label(terminalio.FONT, text=mins, scale=2,
                             color=0x6FE07A if progress >= 1 else 0xFFFFFF, x=4, y=36))
     bitmap = displayio.Bitmap(dlight_pet.W, dlight_pet.H, len(dlight_pet.COLOURS))
@@ -465,7 +484,7 @@ def cmd_simdump(args):
             time.sleep(0.03)
     print("END count=%d" % n)
     glow(0)
-    return "simdump %s count=%d bright=%d" % (kind.lower(), n, dlight_sim.bright_minutes(recs, BRIGHT_LUX))
+    return "simdump %s count=%d bright=%d" % (kind.lower(), n, round(dlight_sim.bright_minutes(recs, BRIGHT_LUX)))
 
 
 def cmd_synced(args):
@@ -475,6 +494,8 @@ def cmd_synced(args):
         recs, mins = int(args[0]), int(args[1])
     except (IndexError, ValueError):
         return "ERR use SYNCED <records> <bright minutes>"
+    global sending
+    sending = None
     try:
         screen = _transfer_screen("Sent!", "%d min sun" % mins)
         if screen:
@@ -490,6 +511,150 @@ def cmd_synced(args):
     glow(0)
     rest_screen()
     return "synced records=%d minutes=%d" % (recs, mins)
+
+
+def _absorb_screen():
+    """'Soaking up sunlight': title, line, the absorbing flower, live lux at the bottom.
+    Returns (bitmap, lux label) or None without displayio text."""
+    import displayio
+    import terminalio
+
+    d = board.DISPLAY
+    d.rotation = WORN_ROTATION
+    try:
+        from adafruit_display_text import label
+    except ImportError:
+        return None
+    root = displayio.Group()
+    root.append(label.Label(terminalio.FONT, text="Soaking up", scale=2, color=0xFFD34D, x=4, y=12))
+    mins = label.Label(terminalio.FONT, text="sunshine!", scale=2, color=0xFFFFFF, x=4, y=36)
+    root.append(mins)
+    bitmap = displayio.Bitmap(dlight_pet.W, dlight_pet.H, len(dlight_pet.COLOURS))
+    palette = displayio.Palette(len(dlight_pet.COLOURS))
+    for i, c in enumerate(dlight_pet.COLOURS):
+        palette[i] = c
+    g = displayio.Group(scale=dlight_pet.SCALE, x=0, y=48)
+    g.append(displayio.TileGrid(bitmap, pixel_shader=palette))
+    root.append(g)
+    lux = label.Label(terminalio.FONT, text="", scale=2, color=0xFF9D1C, x=4, y=229)
+    root.append(lux)
+    d.root_group = root
+    d.brightness = 1.0
+    soak.start()
+    return bitmap, lux, mins
+
+
+class Soak:
+    """Today's sun minutes while a bright light is on the badge: the stored records plus what
+    the live readings added since the last record (each reading counts by how strong it was,
+    like the records). Fills the progress bar on the soaking screen toward the goal."""
+
+    def __init__(self):
+        self.start()
+
+    def start(self):
+        self.base, self.seq, self.live, self.last = None, None, 0.0, None
+
+    def feed(self, lux, now):
+        if self.last is not None:
+            self.live += min(5.0, now - self.last) * sun_weight(lux) / 60.0
+        self.last = now
+
+    def got(self):
+        if self.base is None or self.seq != store.next_seq:   # a record now holds that minute
+            self.base = bright_minutes(today_seq if goal else 0)
+            self.seq, self.live = store.next_seq, 0.0
+        return self.base + self.live
+
+    def target(self):
+        return goal or 30
+
+    def draw(self, screen, frame, level):
+        """One frame of the soaking screen: the flower, the bar, and 'N/G min'."""
+        got = self.got()
+        dlight_pet.draw_absorb(screen[0], frame, level, got / self.target())
+        text = "%d/%d min" % (int(got), self.target())
+        if screen[2].text != text:
+            screen[2].text = text
+            screen[2].color = 0x6FE07A if got >= self.target() else 0xFFFFFF
+
+
+soak = Soak()
+absorb = None  # (bitmap, lux label) while the docked screen soaks up a bright light
+absorb_last = 0.0  # time.monotonic() of the last bright reading
+_bright_run = 0
+absorb_level = 1.0
+
+
+def absorb_feed(lux, now):
+    """A live reading on the dock: in bright light (twice in a row) the screen switches
+    to 'soaking up'; the docked loop goes back to today's screen after ABSORB_OUT_S
+    without it. Not while a day is being sent."""
+    global absorb, absorb_last, _bright_run, absorb_level, dock_anim
+    if lux >= BRIGHT_LUX:
+        _bright_run += 1
+        absorb_last = now
+        absorb_level = dlight_pet.level_for(lux)
+        if absorb is None and _bright_run >= ABSORB_IN and sending is None and not demo:
+            try:
+                absorb = _absorb_screen()
+                dock_anim = None
+            except Exception as e:
+                print("screen error %r" % (e,))
+    else:
+        _bright_run = 0
+    if absorb:
+        soak.feed(lux, now)
+        _live_label[0] = _show_lux(absorb[1], lux, _live_label[0])
+
+
+sending = None  # [start, seconds, records, minutes, screen, frame] while a day flows to the flower
+
+
+def cmd_sending(args):
+    """SENDING <seconds> <records> <bright minutes>: for the show, the bridge sends the day
+    slowly. The docked loop plays the sending animation that long (it keeps answering)."""
+    global sending, dock_anim, absorb
+    try:
+        secs, recs, mins = int(args[0]), int(args[1]), int(args[2])
+    except (IndexError, ValueError):
+        return "ERR use SENDING <seconds> <records> <bright minutes>"
+    secs = max(1, min(90, secs))
+    screen = None
+    try:
+        screen = _transfer_screen("Sending", "0/%d min" % mins)
+    except Exception as e:
+        print("screen error %r" % (e,))
+    dock_anim = absorb = None
+    _live_label[0] = None
+    sending = [time.monotonic(), secs, recs, mins, screen, 0]
+    return "sending %d s records=%d minutes=%d" % (secs, recs, mins)
+
+
+def sending_step(now):
+    """One frame of the sending animation; ends (back to rest) a few seconds after the
+    time is up, if SYNCED has not taken over by then."""
+    global sending
+    start, secs, recs, mins, screen, frame = sending
+    k = (now - start) / secs
+    if k >= 1.0 + 6.0 / secs:
+        sending = None
+        glow(0)
+        rest_screen()
+        return
+    frame += 1
+    sending[5] = frame
+    glow(0.25 + 0.75 * abs((frame % 8) - 4) / 4)
+    if screen:
+        try:
+            p = min(1.0, k)
+            text = "%d/%d min" % (int(mins * p), mins) if p < 1 else "%d min!" % mins
+            if screen[1].text != text:
+                screen[1].text = text
+            dlight_pet.draw_transfer(screen[2], frame, p)
+        except Exception as e:
+            print("screen error %r" % (e,))
+            sending[4] = None
 
 
 def _demo_rows():
@@ -540,8 +705,8 @@ DOCK_REFRESH_S = 30  # the docked sunflower re-reads today's minutes this often
 def rest_screen():
     """The screen between presses: DEMO while a demo day is set; on the cable (a host
     listening) the animated sunflower stays on; otherwise off (battery)."""
-    global dock_anim
-    dock_anim = None
+    global dock_anim, absorb
+    dock_anim = absorb = None
     _live_label[0] = None  # a new screen: the live lux line is drawn again
     if demo:
         try:
@@ -629,15 +794,17 @@ def show_status(seconds=STATUS_S):
         end = start + seconds
         frame, next_frame = 0, start + PET_FRAME_S
         next_live, level, shown = start, None, None
+        scr, run, bright_at = None, 0, 0.0  # the "soaking up" screen in bright light
         while time.monotonic() < end:
             down, changed = poll_buttons()
             now = time.monotonic()
             if changed:
                 note = "demo %s" % dlight_demo.name(demo)
                 _draw(_demo_rows())
-                anim = None
+                anim = scr = None
                 end = now + DEMO_SHOW_S
             elif down and now - start > FLIP_AFTER_S:
+                scr, run = None, 0
                 page = 1 - page
                 if page:
                     _draw(_status_rows())
@@ -645,17 +812,42 @@ def show_status(seconds=STATUS_S):
                 else:
                     anim = _draw_pet()
                 end = now + seconds
-            if anim and now >= next_live:          # live light: the flower reacts as it changes
+            if (anim or scr) and now >= next_live:   # live light: the flower reacts as it changes
                 lux = live_lux()
                 next_live = time.monotonic() + LIVE_S
                 if lux is not None:
                     level = dlight_pet.level_for(lux)
-                    shown = _show_lux(anim[3], lux, shown)
                     if watch_until:                # docked: the web page's chart keeps going
                         print("LUX %d" % lux)
-            if anim and now >= next_frame:
+                    if lux >= BRIGHT_LUX:
+                        run += 1
+                        bright_at = now
+                        # on the dock the docked loop soaks (it keeps answering the bridge)
+                        if scr is None and run >= ABSORB_IN and not demo and \
+                                not supervisor.runtime.serial_connected:
+                            scr, anim, shown = _absorb_screen(), None, None
+                    else:
+                        run = 0
+                    if scr:
+                        soak.feed(lux, now)
+                        shown = _show_lux(scr[1], lux, shown)
+                        end = max(end, min(now + seconds, start + SOAK_MAX_S))   # stays while the light does
+                    elif anim:
+                        shown = _show_lux(anim[3], lux, shown)
+            if scr and supervisor.runtime.serial_connected:
+                break                              # docked: the docked loop takes over
+            if scr:
+                sample_if_due()                    # a long soak keeps its records on schedule
+            if scr and now - bright_at > ABSORB_OUT_S:  # the light went: back to today's screen
+                scr, shown = None, None
+                anim = _draw_pet()
+                end = now + seconds
+            if now >= next_frame and (anim or scr):
                 frame += 1
-                dlight_pet.draw(anim[0], anim[1], frame, anim[2], level)
+                if scr:
+                    soak.draw(scr, frame, level if level is not None else 1.0)
+                else:
+                    dlight_pet.draw(anim[0], anim[1], frame, anim[2], level)
                 next_frame = now + PET_FRAME_S
             time.sleep(0.02)
     except Exception as e:
@@ -750,6 +942,7 @@ def _watch_tick():
         else:
             lux = dlight_log.lux(_live_read(False))
             live_level, live_at = dlight_pet.level_for(lux), time.monotonic()
+            absorb_feed(lux, live_at)
             if dock_anim:
                 _live_label[0] = _show_lux(dock_anim[3], lux, _live_label[0])
             print("LUX %d" % lux)
@@ -796,11 +989,11 @@ def cmd_goal(args):
         goal = g
         today_seq = max(0, store.next_seq - since_midnight * 60 // INTERVAL_S)
         _goal_save()
-    return "goal=%d today_seq=%d today_bright=%d" % (goal, today_seq, bright_minutes(today_seq) if goal else 0)
+    return "goal=%d today_seq=%d today_bright=%d" % (goal, today_seq, round(bright_minutes(today_seq)) if goal else 0)
 
 
 COMMANDS = {"SCREEN": lambda args: show_status(), "DEMO": cmd_demo, "WATCH": cmd_watch, "GOAL": cmd_goal,
-            "SIMDUMP": cmd_simdump, "SYNCED": cmd_synced}
+            "SIMDUMP": cmd_simdump, "SYNCED": cmd_synced, "SENDING": cmd_sending}
 
 
 # --------------------------------------------------------------- awake loops
@@ -830,7 +1023,23 @@ def docked_loop():
         if demo_expired():
             rest_screen()
         now = time.monotonic()
-        if dock_anim:  # the docked sunflower keeps moving; its numbers refresh now and then
+        if sending is not None:  # a day flows to the flower (the show)
+            if now >= next_frame:
+                sending_step(now)
+                next_frame = now + PET_FRAME_S
+        elif absorb:  # bright light on the docked badge: it soaks it up until the light goes
+            if now - absorb_last > ABSORB_OUT_S:
+                rest_screen()  # back to today's D-Light screen
+                next_refresh = now + DOCK_REFRESH_S
+            elif now >= next_frame:
+                frame += 1
+                try:
+                    soak.draw(absorb, frame, absorb_level)
+                except Exception as e:
+                    print("screen error %r" % (e,))
+                    rest_screen()
+                next_frame = now + PET_FRAME_S
+        elif dock_anim:  # the docked sunflower keeps moving; its numbers refresh now and then
             if now >= next_refresh:
                 rest_screen()
                 next_refresh = now + DOCK_REFRESH_S
@@ -911,6 +1120,9 @@ else:
     due += INTERVAL_S
     if "battery" in last_note:
         due = time.time() + LOW_BAT_RETRY_S
+    elif last_lux >= BRIGHT_LUX and not demo and not supervisor.runtime.usb_connected:
+        _sm_save(due, resyncs, presses)
+        last_note = show_status()   # out in the sun: the soaking screen stays while the light does
 _sm_save(due, resyncs, presses)
 
 # Stay awake while a host is listening or a demo day waits for the dock.

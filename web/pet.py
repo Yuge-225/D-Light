@@ -103,7 +103,8 @@ def compute_state(days, web, now, tz):
         streak = streak + 1 if met else 0
         best_streak = max(best_streak, streak)
         met_days += met
-        ledger.append({"date": d, "sun": round(sun), "goal": g, "met": met, "debt_after": round(debt, 1)})
+        ledger.append({"date": d, "sun": round(sun), "goal": g, "met": met, "debt_after": round(debt, 1),
+                       "uvi": round(days[d].get("max_uvi") or 0, 1)})
 
     xp = round(sum(days[d]["sun_minutes"] for d in dates))
     stage, next_at = stage_for(xp)
@@ -193,6 +194,7 @@ def compute_state(days, web, now, tz):
         },
         "hourly": hourly,
         "history": history,
+        "calendar": [{k: l[k] for k in ("date", "sun", "goal", "met", "uvi")} for l in ledger],
         "achievements": achievements,
         "last_event_id": web["events"][-1]["id"] if web["events"] else 0,
     }

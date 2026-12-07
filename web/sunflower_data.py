@@ -18,6 +18,7 @@ import sys
 
 # Copies of sunflower/config.py (Yuge-225/D-Light, November 23, 2026).
 BRIGHT_LUX = 1000
+SUN_FULL_LUX = 10000     # a minute counts in full from here; from BRIGHT_LUX up, in proportion
 BRIGHT_TARGET_MIN = 30
 MORNING_END_H = 12
 SAMPLE_GAP_CAP_S = 300
@@ -32,6 +33,7 @@ if _repo and os.path.isdir(os.path.join(_repo, "sunflower")):
         from sunflower import config as _C
         from sunflower.logic import exposure as _E
         BRIGHT_LUX = _C.BRIGHT_LUX
+        SUN_FULL_LUX = getattr(_C, "SUN_FULL_LUX", SUN_FULL_LUX)
         BRIGHT_TARGET_MIN = _C.BRIGHT_TARGET_MIN
         MORNING_END_H = _C.MORNING_END_H
         SAMPLE_GAP_CAP_S = _C.SAMPLE_GAP_CAP_S
@@ -67,6 +69,11 @@ def _load(path):
     return out
 
 
+def sun_weight(lux):
+    """The sunflower's rule: 0 below BRIGHT_LUX, then in proportion up to 1 at SUN_FULL_LUX."""
+    return 0.0 if lux < BRIGHT_LUX else min(1.0, lux / SUN_FULL_LUX)
+
+
 def summarize_day(date, samples):
     """One day of (t, lux, uvi) -> the numbers the web flower shows."""
     hourly = [{"hour": h, "sun_minutes": 0.0, "lux_sum": 0.0, "n": 0} for h in range(24)]
@@ -83,11 +90,12 @@ def summarize_day(date, samples):
         max_uvi = max(max_uvi, uvi)
         if lux > max_lux:
             max_lux, peak = lux, when.strftime("%H:%M")
-        if lux >= BRIGHT_LUX:
-            sun_s += step
-            h["sun_minutes"] += step / 60
+        w = sun_weight(lux)                      # sun minutes, weighted by how strong the light was
+        if w:
+            sun_s += step * w
+            h["sun_minutes"] += step * w / 60
             if when.hour < MORNING_END_H:
-                morning_s += step
+                morning_s += step * w
             hhmm = when.strftime("%H:%M")
             first = first or hhmm
             last = hhmm

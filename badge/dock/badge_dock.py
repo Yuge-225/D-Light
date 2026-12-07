@@ -62,6 +62,12 @@ class DockError(Exception):
 
 
 # ------------------------------------------------------------------- serial
+
+def sun_minutes(records):
+    """The sunflower's rule: a one-minute record counts 0 below 1,000 lux, then in
+    proportion up to a full minute at 10,000 lux."""
+    return sum(min(1.0, r["lux"] / 10000.0) for r in records if r["lux"] >= 1000)
+
 def find_ports():
     ports = []
     for pattern in PORT_GLOBS:
@@ -296,9 +302,9 @@ def summarise(header, records, timed, left_out, log):
             "(placed as if the badge was never off)" % guessed)
     if good:
         fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
-        bright = sum(1 for r in good if r["lux"] >= 1000)
+        bright = round(sun_minutes(good))
         log("  usable: %d records, %s to %s" % (len(good), fmt(good[0]["t"]), fmt(good[-1]["t"])))
-        log("  lux min %.0f, max %.0f; minutes at 1000 lux or more: %d; highest UV index %.2f"
+        log("  lux min %.0f, max %.0f; sun minutes (weighted by strength): %d; highest UV index %.2f"
             % (min(r["lux"] for r in good), max(r["lux"] for r in good),
                bright * interval // 60, max(r["uvi"] for r in good)))
     return good
@@ -424,6 +430,40 @@ class UvTrigger:
         return True
 
 
+def show_sending(args, badge, records, bright, log, demo=None):
+    """For the show (--demo): before the upload, the day 'flows' from the badge to the flower
+    for --feed-show seconds. The flower and the web page are told (POST /api/sending), the
+    badge plays its sending animation (SENDING, newer firmware), then the data goes."""
+    secs = getattr(args, "feed_show", 0) or 0
+    if secs <= 0:
+        return
+    body = {"records": records, "bright_minutes": bright, "seconds": secs, "demo": demo, "source": "badge"}
+    try:
+        req = urllib.request.Request(args.url.rstrip("/") + "/api/sending", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).close()
+    except OSError as e:
+        log("could not tell the sunflower a day is on its way (%s)" % e)
+    if badge is not None:
+        try:
+            reply = badge.ask("SENDING %d %d %d" % (secs, records, round(bright)), "OK sending", timeout=4)
+            if reply and reply.startswith("ERR"):
+                log("this badge firmware has no sending animation (older firmware)")
+        except DockError:
+            badge = None
+    log("sending %d records (%d bright minutes) to the sunflower, slowly, for the show: %d s"
+        % (records, round(bright), secs))
+    end = time.time() + secs
+    while time.time() < end:
+        if badge is None:
+            time.sleep(0.5)
+            continue
+        try:
+            badge.lines.read(0.5)          # keep the console drained (live readings) while it plays
+        except DockError:
+            badge = None
+
+
 def tell_synced(badge, records, replies, log):
     """The flower has the data: the badge plays its 'Sent!' animation (newer firmware)."""
     mins = int(round(float(replies[-1].get("bright_minutes") or 0))) if replies else 0
@@ -450,9 +490,10 @@ def send_generated_day(args, badge, day, log):
         raise
     header, records = parse_dump(dump)
     timed, _ = assign_times(header, records, dock_time, include_old=True)
-    bright = sum(1 for r in timed if r["lux"] >= 1000)
+    bright = round(sun_minutes(timed))
     log("DEMO: the badge sent a generated %s day over the cable: %d records, %d bright minutes. "
         "Not measured." % (day, len(timed), bright))
+    show_sending(args, badge, len(timed), bright, log, demo=day)
     replies = []
     post_samples(args.url, args.badge_id, timed, log, {"demo": day, "replace_day": True}, replies)
     tell_synced(badge, len(timed), replies, log)
@@ -511,6 +552,11 @@ _live = None
 def watch_uv(args, badge, log):
     """Stay on the docked badge's console until it leaves. Returns when it is gone."""
     trigger = UvTrigger(args.uv_threshold, args.uv_count, args.uv_cooldown)
+    # bright light on the docked badge: the flower sings and dances (again every --dance-gap s
+    # while it stays bright; once more after the light went away and came back)
+    dance_gap = getattr(args, "dance_gap", 0) or 0
+    sun = UvTrigger(getattr(args, "dance_lux", 1000), 3, dance_gap) if dance_gap > 0 else None
+    sun_lit_since = None
     next_keepalive = 0.0
     goal = None
     supported = None
@@ -540,6 +586,21 @@ def watch_uv(args, badge, log):
                 supported = True
                 if _live:
                     _live.lux(lux)
+                if sun is not None:
+                    now_t = time.time()
+                    fire = sun.feed(lux, now_t)
+                    if lux >= sun.threshold:          # still lit: dance again every dance_gap s
+                        sun_lit_since = sun_lit_since or now_t
+                        if not fire and sun.fired_at is not None and now_t - sun.fired_at >= dance_gap:
+                            sun.fired_at, fire = now_t, True
+                    else:
+                        sun_lit_since = None
+                    if fire:
+                        log("bright light on the docked badge (%d lux): the flower sings and dances" % lux)
+                        try:
+                            post_demo(args.demo_url, "sunbath", log)
+                        except DockError as e:
+                            log("failed: %s" % e)
             elif ln.startswith("UV "):
                 try:
                     raw = int(ln[3:])
@@ -648,6 +709,8 @@ def sync_once(args, port, log, badge=None):
             extra[k] = float(header.get(k))
         except (TypeError, ValueError):
             pass
+    if args.demo and badge is not None:
+        show_sending(args, badge, len(fresh), round(sun_minutes(fresh)), log)
     replies = []
     added = post_samples(args.url, args.badge_id, fresh, log, extra, replies)
     log("uploaded %d records; the sunflower stored %d new ones" % (len(fresh), added))
@@ -713,9 +776,15 @@ def main():
     ap.add_argument("--end-now", action="store_true", help="with --replay: place the dump as if it ended now")
     ap.add_argument("--demo", action="store_true",
                     help="with --loop: act on the badge's demo day and watch the docked badge for UV light")
+    ap.add_argument("--feed-show", type=float, default=35.0,
+                    help="with --demo: seconds the day takes to 'flow' to the flower (0 = at once)")
     ap.add_argument("--demo-url", default="http://127.0.0.1:8766", help="the sunflower's demo wrapper")
     ap.add_argument("--web-url", default="http://127.0.0.1:8000",
                     help="the web page: today's goal, its New day button, and the live light chart")
+    ap.add_argument("--dance-lux", type=float, default=1000,
+                    help="with --demo: lux on the docked badge that makes the flower sing and dance")
+    ap.add_argument("--dance-gap", type=float, default=15,
+                    help="seconds between two dances while the light stays (0 = no dancing)")
     ap.add_argument("--uv-threshold", type=int, default=150,
                     help="raw UV count that means 'UV torch' (575 counts are one UV index)")
     ap.add_argument("--uv-count", type=int, default=3, help="readings in a row needed, four a second")

@@ -74,6 +74,17 @@ class Logging(FirmwareCase):
         self.assertEqual(events(b), [])
         self.check_clean(b)
 
+    def test_out_in_the_sun_the_badge_soaks_and_keeps_logging(self):
+        b = new_badge()
+        b.lux = lambda t: 10000.0 if t < b.t0 + 200 else 50.0   # sun for 200 s, then indoors
+        b.run(seconds=300)
+        soaking = [(t, s) for t, s in b.screens if s and s[0] == "Soaking up"]
+        self.assertTrue(soaking, b.screens)
+        self.assertGreaterEqual(len(stored(b)), 5)            # records kept their schedule
+        after = [s for t, s in b.screens if s and t > b.t0 + 200]
+        self.assertTrue(after and after[0][0] == "D-Light", after)   # back to today's screen
+        self.check_clean(b)
+
     def test_dump_still_parses_with_the_bridge(self):
         b = new_badge()
         b.lux = lambda t: 2400.0
@@ -309,7 +320,7 @@ class DemoDay(FirmwareCase):
 
     def test_goal_from_the_sunflower_shows_today_against_the_promise(self):
         b = new_badge()
-        b.lux = lambda t: 5000.0                  # bright all the time: every record counts
+        b.lux = lambda t: 10000.0                 # full sun all the time: every record counts in full
         connect(b, b.t0 + 5)
         type_at(b, b.t0 + 250, "GOAL 30 2")       # promise 30 min; 2 minutes since midnight
         b.press(D1, at=b.t0 + 255, hold=0.4)
@@ -338,6 +349,22 @@ class DemoDay(FirmwareCase):
         dark = [t - b.t0 for t, s in b.screens if s is None and t > b.t0 + 100]
         self.assertTrue(dark and dark[0] < 125)            # dark again once off the cable
         self.assertGreater(_Bitmap.total_writes, 150)      # it kept moving while docked
+        self.check_clean(b)
+
+    def test_sending_plays_while_the_console_still_answers(self):
+        b = new_badge()
+        connect(b, b.t0 + 5)
+        type_at(b, b.t0 + 70, "SENDING 20 480 65")
+        type_at(b, b.t0 + 75, "STATUS")
+        type_at(b, b.t0 + 92, "SYNCED 480 65")
+        b.run(seconds=110)
+        self.assertIn("OK sending 20 s records=480 minutes=65", b.lines())
+        answered = [t - b.t0 for t, ln in b.out if ln.startswith("OK records=")]
+        self.assertTrue(answered and answered[0] < 80, answered)       # not blocked by the animation
+        shown = [s for t, s in b.screens if s]
+        self.assertIn(["Sending", "0/65 min", "(pet)", "to the flower"], shown)
+        self.assertTrue(any(s[0] == "Sent!" for s in shown))
+        self.assertEqual(shown[-1][0], "D-Light")                       # back to rest afterwards
         self.check_clean(b)
 
     def test_simdump_sends_a_generated_day_the_bridge_can_read(self):
@@ -423,6 +450,19 @@ class UvWatch(FirmwareCase):
         self.assertEqual({v for _, v in self.uv_lines(b, 71, 79.5)}, {4})
         self.assertEqual({v for _, v in self.uv_lines(b, 80.5, 82.9)}, {900})
         self.assertEqual({v for _, v in self.uv_lines(b, 83.5, 90)}, {4})
+        self.check_clean(b)
+
+    def test_bright_light_on_the_dock_soaks_up_then_back_to_today(self):
+        b = new_badge()
+        b.lux = lambda t: 20000.0 if b.t0 + 80 <= t < b.t0 + 100 else 100.0
+        connect(b, b.t0 + 5)
+        for at in (70, 85, 95, 105):
+            type_at(b, b.t0 + at, "WATCH ON")
+        b.run(seconds=115)
+        soak = [t - b.t0 for t, s in b.screens if s and s[0] == "Soaking up"]
+        self.assertTrue(soak and 80 <= soak[0] < 86, soak)
+        rest = [t - b.t0 for t, s in b.screens if s and s[0] == "D-Light" and t - b.t0 > soak[0]]
+        self.assertTrue(rest and 100 <= rest[0] < 108, rest)           # dark again: today's screen
         self.check_clean(b)
 
     def test_logging_goes_on_under_the_watch_and_the_watch_resumes(self):

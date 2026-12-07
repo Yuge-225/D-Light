@@ -17,15 +17,16 @@ FC = DayForecast("2026-11-20", 13, 1.6, 1.6, 40, 3, "16:40", "default")
 
 
 @pytest.mark.parametrize("kind,state", [
-    ("winter", "droopy"), ("short", "okay"), ("cloudy", "happy"), ("sunny", "happy"), ("beach", "too_much"),
+    ("winter", "droopy"), ("short", "okay"), ("cloudy", "okay"), ("sunny", "happy"), ("beach", "too_much"),
 ])
 def test_sim_days_map_to_expected_state(kind, state):
     assert summarize(make_day(kind)).state == state
 
 
 def test_winter_light_without_uv_can_still_be_happy():
-    # 40 min of bright light with zero UV -> light part full, vit D zero -> score 0.7
-    samples = [Sample(1_763_640_000 + i * 60, 5000 if i < 40 else 300, 0.0) for i in range(600)]
+    # 40 min of full daylight (10,000 lux: every minute counts in full) with zero UV
+    # -> light part full, vit D zero -> score 0.7
+    samples = [Sample(1_763_640_000 + i * 60, 10000 if i < 40 else 300, 0.0) for i in range(600)]
     s = summarize(samples)
     assert s.vitd_iu == 0 and s.state == "happy"
 
@@ -154,3 +155,11 @@ def test_doctor_from_demo_week(tmp_path, capsys):
 def simdata_week(kinds):
     from sunflower.simdata import make_week
     return make_week(kinds)
+
+
+def test_sun_minutes_follow_how_strong_the_light_was():
+    from sunflower.logic.exposure import sun_weight
+    assert sun_weight(500) == 0 and sun_weight(1000) == 0.1 and sun_weight(5000) == 0.5
+    assert sun_weight(10000) == 1 and sun_weight(80000) == 1            # never faster than the clock
+    ten_min = lambda lux: summarize([Sample(1_763_640_000 + i * 60, lux, 0.0) for i in range(10)]).bright_minutes
+    assert ten_min(800) == 0 and ten_min(2000) == 2 and ten_min(5000) == 5 and ten_min(30000) == 10

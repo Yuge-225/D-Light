@@ -13,7 +13,7 @@ hands each answer to the main loop through a queue; the main thread alone owns t
 screen, the stick and the music. The first answer on a given `today` with
 `today_sun` >= 30 (the Sun Goal) starts one round (the Unlock, remembered in
 --state across restarts). Later that day, pressing the stick on the idle screen
-starts a Replay. Grades S/A/B ask the Sunflower to celebrate. The Mini PiTFT's top
+starts a Replay. A double-click on the stick plays a round at any time (for demos). Grades S/A/B ask the Sunflower to celebrate. The Mini PiTFT's top
 button quits.
 """
 
@@ -45,6 +45,7 @@ IDLE_DRAW_FPS = 5         # idle screen redraws at most this often, and only on 
 IDLE_ANIM_FPS = 8         # with the animation on: redraws this often, change or not
 IP_SHOW_S = 120           # the address line shows this long after start (and while offline)
 PROBE_EVERY_S = 5.0       # retry a missing joystick this often
+DOUBLE_CLICK_S = 0.6      # two stick presses this close: play a round now, Sun Goal or not
 CELEBRATE_GRADES = ("S", "A", "B")
 HARDWARE_ERRORS = (ImportError, OSError, RuntimeError, ValueError, AttributeError, NotImplementedError)
 
@@ -239,6 +240,7 @@ class JarvisRhythm:
         self._stick_warned = False
         self._unlock_wait_said = False
         self._top_was = True             # a button held at start does not count as a press
+        self._press_at = None            # the last stick press on the idle screen (double-click)
         self.last_state: dict | None = None   # last good /api/state answer
         self.online = False
         self.busy = False
@@ -336,6 +338,19 @@ class JarvisRhythm:
         self.unlock.mark_unlocked(s["today"])
         self.play_round("unlock")
         return "unlock"
+
+    def on_press(self, now: float) -> str | None:
+        """One stick press on the idle screen. A second press within DOUBLE_CLICK_S plays a
+        round right away, even before the Sun Goal; a single press is a Replay as before."""
+        prev, self._press_at = self._press_at, now
+        if prev is not None and now - prev <= DOUBLE_CLICK_S:
+            self._press_at = None
+            if self.busy or not self.can_play():
+                return None
+            say("double-click: playing a round now")
+            self.play_round("forced")
+            return "forced"
+        return self.on_button()
 
     def on_button(self) -> str | None:
         if self.busy or not self.replay_allowed() or not self.can_play():
@@ -437,8 +452,9 @@ class JarvisRhythm:
             events = self.inp.poll()
             if self.should_quit():
                 return
-            if any(ev.direction is None and ev.pressed for ev in events):
-                self.on_button()
+            for ev in events:
+                if ev.direction is None and ev.pressed and self.on_press(time.monotonic()):
+                    break                        # a round played: later presses were old
         self.draw_idle()
 
     def draw_idle(self, force: bool = False) -> None:

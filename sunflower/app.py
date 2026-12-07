@@ -106,6 +106,7 @@ class Sunflower:
         self.badge_info: dict = {}                  # battery, last sync (from the bridge's uploads)
         self.transfer: dict | None = None           # last upload, for the transfer animation (web too)
         self._transfer_id = 0
+        self.sending: dict | None = None            # a transfer in progress: {records, bright_minutes, seconds, at}
         self._card_next = time.monotonic() + C.OLED_CARD_EVERY_S
         self._card_face: str | None = None          # face to go back to after the info card
 
@@ -201,6 +202,21 @@ class Sunflower:
             self.rest_lift = self.head.lift
             self.show_text("D-Light", "Ready for a new day")
             print("  [demo] today's promise and night summary cleared")
+
+    def on_sending(self, info: dict):
+        """The bridge starts sending a day. The web page and the badge animate it; the data
+        itself arrives at the end (then drink() and do_home() as usual)."""
+        self._transfer_id += 1
+        self.sending = {**info, "at": time.time(), "id": self._transfer_id}
+        print(f"  [sync] sending: {info.get('records')} records, {info.get('bright_minutes')} bright min, "
+              f"{info.get('seconds')} s")
+        self.show_text("Sunlight", "on its way...")
+
+    def sending_now(self) -> dict | None:
+        s = self.sending
+        if s and time.time() < s["at"] + s["seconds"] + 8:
+            return {**s, "elapsed": round(time.time() - s["at"], 1)}
+        return None
 
     def drink(self):
         """Badge data just arrived: the flower 'drinks' it. Head sips, the OLED fills up
@@ -441,6 +457,8 @@ class Sunflower:
                         self.transfer = {**val, "id": self._transfer_id, "at": datetime.now().strftime("%H:%M:%S")}
                         if val.get("demo"):
                             print(f"  [demo] generated {val['demo']} day from the badge, over the cable. Not measured.")
+                    elif kind == "sending":           # a day is on its way over the cable (35 s for the show)
+                        self.on_sending(val)
                     elif kind == "promise":           # from the laptop app
                         self.make_promise(val, "app")
                     elif kind == "act":               # demo controls (web page), any time of day
@@ -778,9 +796,20 @@ class Sunflower:
                 "target_min": s.target_min if s else float(self.promise_for(day) or C.BRIGHT_TARGET_MIN),
                 "vitd_target_iu": C.VITD_TARGET_IU,
                 "badge_docked": self.badge_docked, "badge": self.badge_info, "transfer": self.transfer,
+                "sending": self.sending_now(),
+                "oled_ok": bool(getattr(self.face, "ok", False)) and not self.face.sim,
                 "demo_day": self.store.get_day(day).get("demo"),
                 "today": s.to_dict() if s else None,
-                "week": week, "replay": self.replay_state, "flashlight": self.pocket.info()}
+                "week": week, "replay": self.replay_state, "flashlight": self.pocket.info(),
+                "pose": self.api_pose()}
+
+    def api_pose(self) -> dict:
+        """Where the head and the arm leaves are now, for the web page's twin of the flower."""
+        leaves = getattr(self, "leaves", None)
+        return {"pan": round(self.head.pan, 1), "lift": round(self.head.lift, 2),
+                "pan_limit": C.PAN_LIMIT_DEG,
+                "leaves": None if leaves is None else [round(leaves.left, 2), round(leaves.right, 2)],
+                "listening": bool(getattr(self, "listening", False))}
 
     def api_today(self) -> dict:
         day = self.today()

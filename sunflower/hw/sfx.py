@@ -25,9 +25,38 @@ SOUNDS = {
     "fanfare": [(784, 0.1), (1047, 0.1), (1319, 0.1), (1568, 0.28)],
     "sparkle": [(2637, 0.04), (3136, 0.04), (2637, 0.04), (3520, 0.08)],  # the flashlight
     "boing": [(330, 0.05), (440, 0.05), (330, 0.08)],                     # dizzy
+    "song": [(784, 0.16), (988, 0.16), (1175, 0.16), (988, 0.16), (1047, 0.24), (0, 0.08),
+             (880, 0.16), (1047, 0.16), (1319, 0.24), (0, 0.08), (1175, 0.16), (1047, 0.16),
+             (988, 0.16), (880, 0.16), (784, 0.32), (0, 0.1), (1568, 0.12), (1319, 0.12),
+             (1568, 0.36)],                                                 # a happy sun dance
+    "whistle": "WHISTLE",                                                 # made by _whistle()
     "hum": [(523, 0.16), (659, 0.16), (784, 0.24), (659, 0.12), (698, 0.16),
             (587, 0.16), (523, 0.32)],                                    # humming while it turns
 }
+
+
+# a jaunty little whistled tune: (start Hz, end Hz, seconds); slides make it sound whistled
+WHISTLE_TUNE = [(1175, 1568, 0.16), (1568, 1568, 0.18), (0, 0, 0.05), (1397, 1319, 0.14),
+                (1319, 1175, 0.14), (0, 0, 0.05), (1175, 1047, 0.12), (1319, 1568, 0.2),
+                (0, 0, 0.12), (1568, 2093, 0.12), (2093, 1760, 0.32)]
+
+
+def _whistle(path: Path, volume: float = 0.28):
+    """A pure tone with vibrato that slides between notes: a whistle, not a beep."""
+    frames, ph = bytearray(), 0.0
+    for f0, f1, dur in WHISTLE_TUNE:
+        n = int(RATE * dur)
+        for i in range(n):
+            k = i / max(1, n - 1)
+            f = f0 + (f1 - f0) * k
+            env = min(1.0, i / 300) * min(1.0, (n - i) / 300) if f0 else 0.0
+            ph += 2 * math.pi * f * (1 + 0.012 * math.sin(2 * math.pi * 6 * i / RATE)) / RATE
+            frames += struct.pack("<h", int(32767 * volume * env * math.sin(ph)))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(bytes(frames))
 
 
 def _make(path: Path, notes, volume: float = 0.35):
@@ -64,7 +93,10 @@ class Sfx:
         try:
             if not path.exists():
                 self.dir.mkdir(parents=True, exist_ok=True)
-                _make(path, SOUNDS[name])
+                if SOUNDS[name] == "WHISTLE":
+                    _whistle(path)
+                else:
+                    _make(path, SOUNDS[name])
             from .voice import _audio_env
             subprocess.Popen([self.player, str(path)], env=_audio_env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

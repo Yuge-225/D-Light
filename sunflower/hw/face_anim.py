@@ -20,6 +20,9 @@ servos, is written only when the picture really changes (Face.tick in face.py).
   blink      eyes shut
   dazzled    a flashlight in the eyes: squeezed >_< eyes, rays from the side of the light
   dizzy      the light went away: spiral eyes, little stars going round
+  whistle    idle: relaxed ^ ^ eyes, puckered lips to one side, notes drifting out
+  smug       idle: half-lidded eyes glancing sideways, a lopsided grin, one brow up
+  wink       idle: one round eye, one shut, a grin, a little sparkle
   groove     the rhythm game: ^ ^ eyes and a grin bouncing on the beat, notes flying
   lightmeter the flashlight measured: a spinning sun, "x14" (times the room), about how
              many lux, and three bars (left / center / right) with an arrow at the brightest
@@ -38,7 +41,7 @@ EYE_Y = 13
 MOUTH_Y = 27
 
 MOODS = ("neutral", "happy", "sad", "sleepy", "worried", "surprised", "blink",
-         "sulky", "eat_open", "eat_shut", "love", "dazzled", "dizzy", "groove", "lightmeter")
+         "sulky", "eat_open", "eat_shut", "love", "dazzled", "dizzy", "groove", "lightmeter", "whistle", "smug", "wink")
 BREATHES = ("neutral", "sad", "sleepy", "worried", "sulky", "blink")   # the rest have their own bounce
 
 
@@ -363,6 +366,37 @@ def _render(face, t, look, img, beat, side):
             a = t * 4 + i * 2.1
             _sparkle_small = (round(cx + 50 * math.cos(a)), round(7 + 4 * math.sin(a)))
             _glint(d, *_sparkle_small, 2)
+
+    elif face == "whistle":                    # whistling a tune to itself
+        sway = round(1.5 * math.sin(t * 3.0))
+        for x in (lx, rx):                     # relaxed, happy closed eyes
+            d.arc((x - 7, ey - 3, x + 7, ey + 9), 200, 340, fill=1, width=2)
+        mx = cx + 7 + sway                     # puckered lips, off to one side
+        pulse = 1 if _on(t, 4) else 0
+        d.ellipse((mx - 3 - pulse, MOUTH_Y - 3 - pulse, mx + 3 + pulse, MOUTH_Y + 3 + pulse), outline=1, width=2)
+        for i in range(3):                     # notes drift out of the lips, up and away
+            k = ((t * 0.55) + i / 3) % 1
+            nx = round(mx + 8 + 30 * k + 3 * math.sin(t * 4 + i))
+            ny = round(MOUTH_Y - 2 - 22 * k)
+            if nx < W - 4:
+                _note(d, nx, ny)
+
+    elif face == "smug":                       # pleased with itself
+        g = 0.8 if (t % 5.0) < 3.0 else -0.8
+        for x in (lx, rx):
+            _eye(d, x, ey + 1, g, 0.2, lid=0.45)
+        d.line((rx - 7, ey - 9, rx + 7, ey - 11), fill=1, width=2)   # one brow up
+        d.arc((cx - 4, MOUTH_Y - 8, cx + 12, MOUTH_Y + 2), 20, 150, fill=1, width=2)
+
+    elif face == "wink":                       # a cheeky wink
+        _eye(d, lx, ey, gaze * 0.5, 0)
+        if (t % 3.0) < 2.2:
+            _shut(d, rx, ey)
+            if _on(t, 2):
+                _glint(d, rx + 13, ey - 6, 3)
+        else:
+            _eye(d, rx, ey, gaze * 0.5, 0)
+        d.chord((cx - 9, MOUTH_Y - 8, cx + 9, MOUTH_Y + 4), 0, 180, fill=1)
 
     elif face == "groove":                     # the rhythm game: bounce on the beat
         b = beat if beat is not None else t * 2.2
