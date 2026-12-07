@@ -101,6 +101,11 @@ PROMISE_MIN_MIN, PROMISE_MAX_MIN = 5, 180
 PROMISE_IDLE_S = 30          # no knob touch for this long: the shown value counts as the promise
 BADGE_PORT_GLOB = "/dev/ttyACM*"   # the docked badge's USB serial port (taken off = "have a sunny day")
 
+# --- OLED face animation (sunflower/hw/face_anim.py) ------------------------------------
+FACE_ANIMATE = True          # False = the old still faces
+FACE_FPS = 5                 # at most this many OLED writes a second (it shares the I2C bus)
+FACE_LOOK_SIGN = 1           # -1 if the eyes look away from the person instead of toward them
+
 # --- OLED info card in idle: today's minutes vs the promise -----------------------
 OLED_CARD_EVERY_S = 20       # how often (0 = never)
 OLED_CARD_S = 4              # how long, then back to the face

@@ -348,7 +348,7 @@ def make_plus_class(Demo, web_url):
             missed = sink down and stay there."""
             if got >= goal:
                 print(f"  [leaves] goal met ({got}/{goal}): happy flap")
-                self.face.show("happy")
+                self.face.show("love")             # LIMIT BREAK!
                 self.leaves.happy()
             else:
                 print(f"  [leaves] goal missed ({got}/{goal}): drooping")

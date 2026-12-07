@@ -122,6 +122,9 @@ class Face:
     def __init__(self, sim: bool = False):
         self.sim = sim
         self.current = None
+        self.shown_at = 0.0               # when the current face started (its animation's t = 0)
+        self._last_tick = -1e9
+        self._last_bytes = None           # the frame on the OLED now, to skip writes that change nothing
         if not sim:
             import board
             import adafruit_ssd1306
@@ -140,6 +143,7 @@ class Face:
         try:
             self.oled.image(img)
             self.oled.show()
+            self._last_bytes = img.tobytes()
         except OSError as e:                     # cable came loose while running
             print(f"  [face] OLED write failed ({e}); faces go to the log from now on")
             self.sim = True
@@ -147,14 +151,32 @@ class Face:
     def show(self, face: str):
         if face == self.current:
             return
+        import time
         self.current = face
+        self.shown_at = time.monotonic()
         if self.sim:
             print(f"  [face] {face}")
             return
         from PIL import Image, ImageDraw
-        img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
-        draw_face(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face)
+        from .face_anim import MOODS, render
+        if face in MOODS and C.FACE_ANIMATE:
+            img = render(face, 0.0)
+        else:
+            img = Image.new("1", (C.OLED_WIDTH, C.OLED_HEIGHT))
+            draw_face(ImageDraw.Draw(img), C.OLED_WIDTH, C.OLED_HEIGHT, face)
         self._push(img)
+
+    def tick(self, now: float, look: float | None = None):
+        """Next animation frame of the current face (call from the main loop: the OLED shares the
+        I2C bus). look: -1..1 where the person is, None = nobody. Writes only when it changed."""
+        from .face_anim import MOODS, render
+        if (self.sim or not C.FACE_ANIMATE or self.current not in MOODS
+                or now - self._last_tick < 1.0 / C.FACE_FPS):
+            return
+        self._last_tick = now
+        img = render(self.current, now - self.shown_at, look)
+        if img.tobytes() != self._last_bytes:
+            self._push(img)
 
     def show_review(self, face: str, label: str, minutes, scores: list, selected: int):
         self.current = f"review:{face}"           # differs from any face, so show() redraws

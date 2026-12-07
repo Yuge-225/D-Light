@@ -470,8 +470,14 @@ class Sunflower:
             # 4) now and then the OLED shows today's minutes vs the promise, then the face again
             self.oled_card(now)
 
-            # 5) blink now and then
-            if self.mode == "idle" and now - last_blink > 5 and self.face.current == "neutral" and not self.sim:
+            # 5) the face lives: blinks, glances, its mood's little loop; the eyes go to the person
+            if C.FACE_ANIMATE:
+                look = None
+                if self.tracker.present:
+                    look = C.FACE_LOOK_SIGN * max(-1.0, min(1.0, (self.tracker.target - self.head.pan) / 30))
+                    look = round(look * 2) / 2            # 5 positions: fewer OLED writes
+                self.face.tick(now, look)
+            elif self.mode == "idle" and now - last_blink > 5 and self.face.current == "neutral" and not self.sim:
                 self.face.show("blink")
                 time.sleep(0.12)
                 self.face.show("neutral")
