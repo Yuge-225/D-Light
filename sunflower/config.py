@@ -62,7 +62,7 @@ KNOB_MUX_CHANNEL = 5   # knob is plugged into mux channel 5; None = on the main 
 TTS_ENGINE = "piper"   # "piper" (natural) or "espeak" (robotic fallback)
 PIPER_MODEL = Path.home() / "piper-voices" / "en_US-hfc_female-medium.onnx"
 TTS_COMMAND = ["espeak-ng", "-s", "150", "-v", "en-us+f3"]   # fallback
-SPEAKER_VOLUME = 0.8   # 0..1, set on start
+SPEAKER_VOLUME = 0.99  # 0..1, set on start
 
 # --- Daily routine (24 h clock, local time) -----------------------------------
 MORNING_START_H = 6
