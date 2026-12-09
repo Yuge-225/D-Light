@@ -107,6 +107,24 @@ SENDING_LINES = (
     "Incoming sunshine! Hold still, I'm downloading summer.",
     "Data? No. Snacks. Sunlight snacks. Loading the buffet...",
 )
+TALK_HINT_GAP_S = 60.0    # turning the knob: the "double-click to talk" tip, at most this often
+TALK_HINTS = (
+    "Turning me shows your week. To talk with me, double-click my knob!",
+    "Psst! That's my week view. Want to chat? Double-click the knob.",
+    "Here's your week. If you want to talk, double-click my knob and ask me anything.",
+)
+FOOD_LINES = {             # what the flower says when jarvis logs a food (I U: the voice spells it out)
+    "salmon": "Salmon! That's almost a whole day of vitamin D on one plate.",
+    "trout": "Trout! Fishy, and full of vitamin D. Great pick.",
+    "mushrooms": "Sun-kissed mushrooms! They made their own vitamin D. Respect.",
+    "milk": "Fortified milk, a little vitamin D in every sip.",
+    "plant_milk": "Fortified plant milk. Plants helping plants, I love it.",
+    "cereal": "Fortified cereal, a small vitamin D crunch.",
+    "sardines": "Sardines! Tiny fish, real vitamin D.",
+    "egg": "An egg! The yolk carries a bit of vitamin D.",
+    "tuna": "Tuna, a little vitamin D boost.",
+    "supplement": "Vitamin D pill, taken. Your bones say thank you.",
+}
 SENDING_QUIP_S = (7.0, 10.0)   # while the day flows in: a short quip this often
 SENDING_QUIPS = (
     "Mmm, I can taste the lunchtime sun.",
@@ -422,6 +440,68 @@ def make_plus_class(Demo, web_url):
                 print(f"  [leaves] goal missed ({got}/{goal}): drooping")
                 self.leaves.sad()
 
+        def do_home(self):
+            """Eat, show the mood, then ONE summary (Gemini) instead of several lines."""
+            s = self.today_summary()
+            if self._replaying or s is None:
+                return super().do_home()
+            debt_before = self.web.get("debt")
+            was_sulking = self.sulking or self.sulk_shown
+            self.store.update_day(self.today(), **s.to_dict())
+            goal, got = self.goal_today(), round(s.bright_minutes)
+            self.show_text(f"{got} / {goal} min", "yum...")
+            if got >= 5:                           # nothing to eat on a dark day
+                self.voice.say(f"Yum! {got} minutes of sunshine.")
+                self.act_eat(s.bright_minutes)
+            else:
+                self.voice.say("Hmm, hardly any sunshine today.")
+            if s.state == "too_much":
+                motions.worried(self.head, self.face)
+            else:
+                motions.by_state(s.state)(self.head, self.face, s.score)
+            self.leaf_mood(got, goal)
+            self.rest_lift = self.head.lift
+            self.show_text(f"{got} / {goal} min", "thinking about\nyour day...")
+            if self._summary_busy:
+                return
+            self._summary_busy = True
+            threading.Thread(target=self._summary_thread, args=(got, goal, s.state, debt_before, was_sulking),
+                             daemon=True).start()
+
+        def _summary_thread(self, got, goal, mood, debt_before, was_sulking):
+            try:
+                time.sleep(2.5)                    # the web page re-reads the day file within ~1.5 s
+                state = self.fetch_web() or {}
+                goal = int(state.get("today_goal") or goal)
+                notes, first = [], []
+                debt = state.get("debt", 0)
+                if debt_before and debt_before > 0 and debt == 0:
+                    notes.append("Today also paid off all of their sunlight debt: say 'we're even!'.")
+                elif debt and debt > 0:
+                    notes.append(f"Mention briefly that they still owe you {debt} minutes of sunlight debt.")
+                if mood == "too_much":
+                    notes.append("They got a lot of UV today: remind them about sunscreen and shade.")
+                if was_sulking and not state.get("sulking"):
+                    first.append(UNSULK_LINE)
+                    self.sulk_shown = False
+                vd = talk.vitd_line(state.get("health"))      # real numbers from the health station
+                msg = talk.day_summary(state, got, goal, talk.api_key(), notes, first, after=[vd] if vd else ())
+                print(f"  [plus] summary ({msg['source']}): {msg['speech']}")
+                self.wait_voice(10)
+
+                def speak():
+                    self.say_line(msg["title"], msg["body"], msg["speech"])
+                    if got >= goal:
+                        self.leaves.happy(times=1)
+                        motions.nod(self.head, times=2, depth=0.1)
+                    self.rest_lift = self.head.lift
+
+                self.later(speak)
+                self.post_event("summary", got=got, goal=goal,
+                                **{k: msg.get(k) for k in ("title", "body", "speech", "source", "low")})
+            finally:
+                self._summary_busy = False
+
         # ---- one click on the knob: today's story ----------------------------------------
         def _say_wait(self, text, limit=12.0):
             """Say a line and wait until it has been spoken (the voice is made in the background
@@ -584,6 +664,47 @@ def make_plus_class(Demo, web_url):
                 self.face.show(before)
             finally:
                 self._dance_busy = False
+
+        # ---- knob turned: a spoken tip that talking is a double-click -----------------
+        def review_step(self, d):
+            first = self.mode != "review"
+            super().review_step(d)
+            now = time.monotonic()
+            if (first and self.mode == "review" and not self.listening and not self.voice.busy
+                    and now - getattr(self, "_talk_hint_at", -1e9) >= TALK_HINT_GAP_S):
+                self._talk_hint_at = now
+                line = random.choice(TALK_HINTS)
+                print(f"  [knob] tip: {line}")
+                self.voice.say(line)
+
+        # ---- the health station logged a food: the flower reacts ----------------------
+        def react_vitd(self):
+            try:
+                with urllib.request.urlopen(web_url + "/api/health", timeout=3) as r:
+                    h = json.loads(r.read().decode())
+            except (OSError, ValueError) as e:
+                print(f"  [vitd] health not reachable ({e})")
+                return
+            t = h["today"]
+            if not t["entries"]:
+                return
+            e = t["entries"][-1]
+            left = t["target_iu"] - t["total_iu"]
+            line = FOOD_LINES.get(e["food"], f"{e['name']}, noted.")
+            line += (" Today's vitamin D is covered!" if left <= 0
+                     else f" {left} I U to go today.")
+            print(f"  [vitd] {e['name']} +{e['iu']} IU -> {t['total_iu']}/{t['target_iu']}: {line}")
+
+            def act():
+                if self.listening:
+                    return
+                self.face.show("love" if left <= 0 else "happy")
+                self.show_text(f"+{e['iu']} IU", f"{t['total_iu']} / {t['target_iu']} IU today")
+                self.voice.say(line)
+                self.leaves.happy(times=2 if left <= 0 else 1)
+                if left <= 0:
+                    motions.nod(self.head, times=2, depth=0.1)
+            self.later(act)
 
         # ---- the show: a day flowing from the badge -----------------------------------
         def on_sending(self, info):
@@ -929,6 +1050,8 @@ def make_plus_class(Demo, web_url):
                 self.do_talk()
             elif parts == ["sunbath"]:
                 self.do_sunbath()
+            elif parts == ["vitd"]:
+                threading.Thread(target=self.react_vitd, daemon=True).start()
             elif len(parts) == 2 and parts[0] == "idle" and parts[1] in ("whistle", "mood", "leafdance", "base"):
                 self.mode, self.review_offset = "idle", 0
                 self.idle_gesture(parts[1])     # for testing: one idle gesture now
@@ -1005,6 +1128,7 @@ def main(argv=None):
     for g in ("whistle", "mood", "leafdance"):   # one idle gesture now (testing the faces)
         demo.DEMO_CMDS[g] = "idle " + g
     demo.DEMO_CMDS["story"] = "t"          # today's story, as one click on the knob
+    demo.DEMO_CMDS["vitd"] = "vitd"        # the web page / jarvis: food or a pill was just logged
     demo.DEMO_CMDS["sunbath"] = "sunbath"  # the bridge: bright light on the docked badge
     demo.DEMO_CMDS["start"] = "start"      # the morning, as if the badge had just left the dock
     for mood in ("happy", "sad", "rest", "wake", "wave"):   # the arm leaves alone, for testing

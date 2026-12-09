@@ -29,6 +29,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 import pet
 import sunflower_data
+import vitd
 from store import Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,9 +82,26 @@ def watch_loop():
         time.sleep(1.5)
 
 
+def with_live_sun(days, today):
+    """Today's stored minutes plus the light the docked badge measured live since its last
+    sync, so the page's progress moves while a light shines on the badge. The next sync
+    stores those minutes (today's file changes) and the live part starts again from 0."""
+    extra = live.dose_for(today, flower.signatures().get(today))
+    if extra <= 0:
+        return days, 0.0
+    days = dict(days)
+    day = dict(days.get(today) or sunflower_data.summarize_day(today, []))
+    day["sun_minutes"] = day["sun_minutes"] + extra
+    days[today] = day
+    return days, extra
+
+
 def state_now():
     web = store.snapshot()
-    s = pet.compute_state(flower.days(), web, dt.datetime.now(dt.timezone.utc), TZ)
+    now = dt.datetime.now(dt.timezone.utc)
+    days, extra = with_live_sun(flower.days(), now.astimezone(TZ).date().isoformat())
+    s = pet.compute_state(days, web, now, TZ)
+    s["live_sun"] = round(extra, 2)       # of today_sun: measured live, not yet synced
     today = s["today"]
     todays = [e for e in web["events"] if e.get("date") == today]
     s["morning"] = next((e for e in reversed(todays) if e["type"] == "morning"), None)
@@ -91,7 +109,27 @@ def state_now():
     start = web.get("day_start") or {}
     s["day_start_min"] = start.get("minute", 0) if start.get("date") == today else 0
     s["live_now"] = live.latest()
+    h = health_now(web, days)
+    s["health"] = {"today": {k: v for k, v in h["today"].items() if k != "entries"},
+                   "week_avg_iu": h["week_avg_iu"], "week_gap_iu": h["week_gap_iu"],
+                   "risk": h["risk"]["level"], "vitd_winter": h["vitd_winter"],
+                   "noon_elevation": h["noon_elevation"], "profile_set": h["profile"]["set"],
+                   "suggestion": h["suggestion"]}
     return s
+
+
+def health_now(web=None, days=None):
+    """The vitamin D report: profile + badge UV + food/supplement log (web/vitd.py)."""
+    web = web or store.snapshot()
+    today = dt.datetime.now(TZ).date()
+    extra = 0.0
+    if days is None:                      # jarvis asks: today's minutes include the docked badge, live
+        days, extra = with_live_sun(flower.days(), today.isoformat())
+    minutes = {d: v["sun_minutes"] for d, v in days.items()}
+    rep = vitd.report(today, days, web.get("vitd_log", []), web.get("health_profile"), minutes)
+    rep["live_sun"] = round(extra, 2)
+    rep["live_now"] = live.latest()       # {"t", "lux", "uvi"} while the badge streams, else None
+    return rep
 
 
 # --- live light from the docked badge (badge_dock.py posts it, the page draws it) ---
@@ -103,9 +141,13 @@ class Live:
     def __init__(self):
         self.lock = threading.Lock()
         self.points = []          # (t, lux, uvi)
+        self.dose, self.dose_key = 0.0, None   # sun minutes measured live since the last sync
 
     def add(self, t, lux, uvi):
         with self.lock:
+            if self.points:           # each reading counts until the next (at most 5 s), by strength
+                gap = min(5.0, max(0.0, t - self.points[-1][0]))
+                self.dose += gap * sunflower_data.sun_weight(lux) / 60.0
             self.points.append((t, lux, uvi))
             cut = time.time() - self.KEEP_S
             while self.points and self.points[0][0] < cut:
@@ -114,6 +156,14 @@ class Live:
     def since(self, t0):
         with self.lock:
             return [p for p in self.points if p[0] > t0]
+
+    def dose_for(self, day, signature):
+        """The live minutes for `day`; 0 again after a new day or a sync (the file changed)."""
+        with self.lock:
+            key = (day, signature)
+            if key != self.dose_key:
+                self.dose, self.dose_key = 0.0, key
+            return self.dose
 
     def latest(self):
         with self.lock:
@@ -137,11 +187,16 @@ def index():
 pollers = {}          # remote address -> last poll time (memory only)
 
 
-@app.get("/api/state")
-def api_state():
+def note_poller():
+    """jarvis polls from the other Pi with urllib: that is its heartbeat on the Devices page."""
     addr = request.remote_addr or "?"
     if addr not in ("127.0.0.1", "::1") and "urllib" in (request.headers.get("User-Agent") or "").lower():
         pollers[addr] = time.time()
+
+
+@app.get("/api/state")
+def api_state():
+    note_poller()
     s = state_now()
     s["data_folder"] = FLOWER_DATA
     s["chats"] = [e for e in store.snapshot()["events"] if e["type"] == "chat"][-4:]
@@ -186,6 +241,97 @@ def api_flower_event():
     if "speech" in keep:
         keep["speech"] = str(keep["speech"])[:1200]
     return jsonify({"ok": True, "event": store.add_event(kind, date=state_now()["today"], **keep)})
+
+
+@app.get("/api/health")
+def api_health():
+    note_poller()                         # the health station on jarvis polls here
+    return jsonify(health_now())
+
+
+@app.post("/api/health/profile")
+def api_health_profile():
+    """The personal vitamin D profile, from jarvis's first-run questions or the web page."""
+    body = request.get_json(silent=True) or {}
+    if body.get("reset"):                 # start over: jarvis asks the questions again
+        store.set_health_profile(None)
+        store.add_event("health_profile", reset=True)
+        return jsonify({"ok": True, "health": health_now()})
+    old = store.snapshot().get("health_profile") or {}
+    prof = vitd.clean_profile({**old, **body, "set": True})
+    store.set_health_profile(prof)
+    store.add_event("health_profile", **{k: v for k, v in prof.items() if k != "set"})
+    return jsonify({"ok": True, "health": health_now()})
+
+
+@app.post("/api/health/food")
+def api_health_food():
+    """Log a food or the supplement ({"food": key}), or take back today's last one ({"undo": true})."""
+    body = request.get_json(silent=True) or {}
+    today = dt.datetime.now(TZ).date()
+    if body.get("undo"):
+        gone = store.undo_vitd(today.isoformat())
+        return jsonify({"ok": True, "removed": gone, "health": health_now()})
+    prof = vitd.clean_profile(store.snapshot().get("health_profile"))
+    entry = vitd.add_entry([], today, str(body.get("food", "")), prof["supplement_iu"], time.time())
+    if entry is None:
+        return jsonify({"ok": False, "error": "unknown food",
+                        "foods": [f["key"] for f in vitd.FOODS] + ["supplement"]}), 400
+    entry["source"] = str(body.get("source", "web"))[:20]
+    entry = store.add_vitd(entry)
+    store.add_event("vitd", date=today.isoformat(), food=entry["food"], name=entry["name"], iu=entry["iu"])
+    tell_flower("vitd")                   # the flower says something about it (best effort)
+    return jsonify({"ok": True, "entry": entry, "health": health_now()})
+
+
+# A believable week of eating for the demo: (days ago, [(hour, food)]). Today is left part-way,
+# so logging one more food on jarvis visibly fills the ring. The week averages a bit under
+# 600 IU (risk "moderate"), so there is a gap to talk about.
+DEMO_MEALS = [
+    (6, [(8, "egg"), (8, "milk")]),
+    (5, [(8, "supplement"), (13, "tuna")]),
+    (4, [(8, "cereal"), (8, "milk")]),
+    (3, [(8, "supplement"), (8, "egg")]),
+    (2, [(8, "egg"), (12, "plant_milk"), (19, "sardines")]),
+    (1, [(19, "trout")]),
+    (0, [(8, "egg"), (8, "milk")]),
+]
+
+
+@app.post("/api/demo/vitd")
+def api_demo_vitd():
+    """{"action": "fill"}: a demo week of food and pills (source "demo"); "clear": remove it."""
+    action = (request.get_json(silent=True) or {}).get("action", "fill")
+    removed = store.clear_vitd("demo")
+    added = 0
+    if action == "fill":
+        prof = vitd.clean_profile(store.snapshot().get("health_profile"))
+        today = dt.datetime.now(TZ).date()
+        for ago, meals in DEMO_MEALS:
+            day = today - dt.timedelta(days=ago)
+            for hour, food in meals:
+                at = dt.datetime.combine(day, dt.time(hour, 10), tzinfo=TZ).timestamp()
+                if ago == 0 and at > time.time():
+                    at = time.time() - 60
+                e = vitd.add_entry([], day, food, prof["supplement_iu"], at)
+                e["source"] = "demo"
+                store.add_vitd(e)
+                added += 1
+    elif action != "clear":
+        return jsonify({"ok": False, "error": "action must be fill or clear"}), 400
+    return jsonify({"ok": True, "added": added, "removed": removed, "health": health_now()})
+
+
+def tell_flower(cmd):
+    """Fire-and-forget: ask the flower's demo wrapper to act on cmd (it may not be running)."""
+    def go():
+        try:
+            req = urllib.request.Request(DEMO_URL + "/demo", json.dumps({"cmd": cmd}).encode(),
+                                         {"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=3).close()
+        except (urllib.error.URLError, OSError):
+            pass
+    threading.Thread(target=go, daemon=True).start()
 
 
 @app.post("/api/live")

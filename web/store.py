@@ -26,6 +26,8 @@ class Store:
         data.setdefault("goals", [])       # [{"from": date, "minutes": n}]: the goal set on the page
         data.setdefault("events", [])      # feed / promise events for the page
         data.setdefault("next_event_id", 1)
+        data.setdefault("health_profile", None)   # vitamin D profile (skin type, exposure, age, supplement)
+        data.setdefault("vitd_log", [])           # food / supplement entries [{id, date, food, name, iu, at}]
         return data
 
     def _save(self):
@@ -68,6 +70,39 @@ class Store:
         with self.lock:
             self.data["promises"] = {}
             self._save()
+
+    # ---- vitamin D health station (jarvis, web page) -----------------------------------
+    def set_health_profile(self, profile):
+        with self.lock:
+            self.data["health_profile"] = profile
+            self._save()
+
+    def add_vitd(self, entry):
+        with self.lock:
+            entry = {"id": self.data["next_event_id"], **entry}
+            self.data["next_event_id"] += 1
+            self.data["vitd_log"] = (self.data["vitd_log"] + [entry])[-500:]
+            self._save()
+            return entry
+
+    def clear_vitd(self, source):
+        """Drop every entry from one source (the demo week)."""
+        with self.lock:
+            before = len(self.data["vitd_log"])
+            self.data["vitd_log"] = [e for e in self.data["vitd_log"] if e.get("source") != source]
+            self._save()
+            return before - len(self.data["vitd_log"])
+
+    def undo_vitd(self, date):
+        """Remove today's last entry; returns it, or None."""
+        with self.lock:
+            log = self.data["vitd_log"]
+            for i in range(len(log) - 1, -1, -1):
+                if log[i]["date"] == date:
+                    gone = log.pop(i)
+                    self._save()
+                    return gone
+        return None
 
     def snapshot(self):
         with self.lock:

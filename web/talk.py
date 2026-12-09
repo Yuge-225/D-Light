@@ -380,8 +380,8 @@ characters, "body" at most two short lines (about 40 characters in all, use \n b
 both are shown on a small screen."""
 
 MORNING_ASK = """The user just took their light badge off the dock: their day starts now. Give them a
-funny morning brief, like a radio morning show host who is a sunflower, in 4 or 5 short sentences,
-under 90 words. Do not start with "Good morning" and do not say you are looking at the sky; open
+funny morning brief, like a radio morning show host who is a sunflower, in 5 or 6 short sentences,
+under 105 words. Do not start with "Good morning" and do not say you are looking at the sky; open
 with a playful hook instead. Cover, in order:
 1. Today ({weekday}): the sky ({sky}), high {high} and low {low} degrees, about {sunshine:.0f} hours of
    sunshine (say it as a whole number), max UV {uvi:.0f}, sunrise {sunrise} and sunset {sunset}.
@@ -389,6 +389,7 @@ with a playful hook instead. Cover, in order:
 3. ONE specific outdoor activity that fits this weather and time of year (for example a walk to get
    coffee, lunch on a sunny bench); put it in "activity" too (a few words).
 4. Today's goal: {goal} minutes of bright light (use exactly this number), with a joke about it.
+5. {vitd_sun}
 "title" is a short fun headline for the screen (for example "Sun Report")."""
 
 SUMMARY_ASK = """The user just docked their badge and you ate the sunlight it collected. Today they got
@@ -407,6 +408,19 @@ VITD_LOW = ("Because they got less sun than the goal, add one gentle sentence ab
             "fortified milk or cereal), and if they are often short on sun they could ask a doctor "
             "whether a supplement makes sense for them.")
 VITD_OK = "They met the goal, so celebrate it; do not talk about supplements."
+VITD_SKIP = ("Do not talk about vitamin D or supplements: a separate sentence with their own vitamin D "
+             "numbers is said right after yours.")
+
+
+def vitd_line(h):
+    """One spoken sentence from the health station's numbers (web/vitd.py), or "" without them."""
+    if not h or not h.get("today"):
+        return ""
+    t = h["today"]
+    if t["total_iu"] >= t["target_iu"]:
+        return f"Vitamin D check: {t['total_iu']} of {t['target_iu']} I U today, covered. Nice eating!"
+    tip = (h.get("suggestion") or "").replace(" IU", " I U")
+    return f"Vitamin D check: {t['total_iu']} of {t['target_iu']} I U so far. {tip}".strip()
 _DOSE = re.compile(r"\d[\d,.]*\s*(iu|i\.u\.|mcg|µg|ug|mg|micrograms?|milligrams?|units?)\b", re.I)
 
 
@@ -441,9 +455,27 @@ def morning_rules(goal, f):
                       f"I'll be right here, photosynthesizing my patience."}
 
 
+def vitd_sun_note(day=None):
+    """The noon sun and vitamin D, for the morning brief: (instruction for Gemini, rules sentence)."""
+    import datetime as _dt
+    import vitd
+    day = day or _dt.date.today()
+    elev = round(vitd.noon_elevation(day))
+    if vitd.vitd_winter(day):
+        return (f"In one short sentence: the noon sun is only {elev} degrees high today, too low for the skin "
+                "to make vitamin D, so today's daylight is for mood and sleep and vitamin D comes from food "
+                "(like salmon, eggs or fortified milk). Say the number of degrees.",
+                f"The noon sun is only {elev} degrees high, too low to make vitamin D, so daylight today "
+                "is for your mood and sleep, and vitamin D comes from food like salmon or eggs.")
+    return (f"In one short sentence: the noon sun is {elev} degrees high, high enough for the skin to "
+            "make some vitamin D around midday, without getting sunburned. Say the number of degrees.",
+            f"The noon sun is {elev} degrees high, so a little midday sun makes vitamin D too.")
+
+
 def morning_plan(state, goal, key):
     """{title, body, speech, activity, source}: Gemini when it can, rules otherwise."""
     f = weather_facts(0)
+    vd_ask, vd_say = vitd_sun_note()
     if key and provider() == "gemini":
         try:
             import datetime as _dt
@@ -452,44 +484,56 @@ def morning_plan(state, goal, key):
                                      weekday=_dt.date.today().strftime("%A, %B %d"),
                                      sky=(f or {}).get("sky", "unknown"),
                                      high=round((f or {}).get("high_f") or 0), low=round((f or {}).get("low_f") or 0),
-                                     sunrise=(f or {}).get("sunrise", "?"), sunset=(f or {}).get("sunset", "?"))
+                                     sunrise=(f or {}).get("sunrise", "?"), sunset=(f or {}).get("sunset", "?"),
+                                     vitd_sun=vd_ask)
             return {**_speech_call(ask, state, key), "source": "gemini", "weather": f}
         except (RuntimeError, OSError, ValueError, KeyError) as e:
             print(f"  [talk] morning plan from rules ({e})")
-    return {**morning_rules(goal, f), "source": "rules", "weather": f}
+    out = morning_rules(goal, f)
+    out["speech"] = out["speech"] + " " + vd_say
+    return {**out, "source": "rules", "weather": f}
 
 
-def summary_rules(got, goal, extra_lines=()):
+def summary_rules(got, goal, extra_lines=(), vitd_said=False):
     if got >= goal:
         speech = (f"You got {got} minutes of bright light today, and your goal was {goal}. Goal reached! "
                   f"I'm so full of sunshine I could power a small lamp.")
         title, body = "Goal reached!", f"{got} / {goal} min"
     else:
         speech = (f"You got {got} of your {goal} minutes of bright light today. Tomorrow, try to step out "
-                  f"around midday. On low-sun days, foods like salmon, eggs and fortified milk have some "
-                  f"vitamin D, and if you're often short on sun, a doctor can tell you if a supplement makes sense.")
+                  f"around midday.")
+        if not vitd_said:
+            speech += (" On low-sun days, foods like salmon, eggs and fortified milk have some "
+                       "vitamin D, and if you're often short on sun, a doctor can tell you if a supplement makes sense.")
         title, body = "Need more sun", f"{got} / {goal} min\nvitamin D: fish, eggs"
     return {"title": title, "body": body, "speech": " ".join([*extra_lines, speech])}
 
 
-def day_summary(state, got, goal, key, notes=(), first=()):
+def day_summary(state, got, goal, key, notes=(), first=(), after=()):
     """The docking summary: minutes vs goal, a suggestion, a vitamin D food tip when short.
     notes: extra instructions for Gemini (debt paid off, sunscreen...); first: lines said
-    before the summary either way (the flower forgiving a sulk)."""
+    before the summary either way (the flower forgiving a sulk); after: lines said after it
+    (the health station's vitamin D numbers, which then replace the generic food tip)."""
     low = got < goal
     lead = " ".join(first)
     if key and provider() == "gemini":
         try:
-            ask = SUMMARY_ASK.format(got=got, goal=goal, vitd=VITD_LOW if low else VITD_OK, extra=" ".join(notes))
+            vitd = VITD_SKIP if after else VITD_LOW if low else VITD_OK
+            ask = SUMMARY_ASK.format(got=got, goal=goal, vitd=vitd, extra=" ".join(notes))
             msg = _speech_call(ask, state, key)
             if _DOSE.search(msg["speech"] + " " + msg["body"]):     # never read out a dose
                 raise RuntimeError("the summary named an amount; using the rules")
             if lead:
                 msg["speech"] = lead + " " + msg["speech"]
+            if after:
+                msg["speech"] = msg["speech"] + " " + " ".join(after)
             return {**msg, "source": "gemini", "low": low}
         except (RuntimeError, OSError, ValueError, KeyError) as e:
             print(f"  [talk] summary from rules ({e})")
-    return {**summary_rules(got, goal, list(first)), "source": "rules", "low": low}
+    out = summary_rules(got, goal, list(first), vitd_said=bool(after))
+    if after:
+        out["speech"] = out["speech"] + " " + " ".join(after)
+    return {**out, "source": "rules", "low": low}
 
 
 # --- the day's story (one click on the knob) ----------------------------------------------

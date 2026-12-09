@@ -24,6 +24,7 @@ MORNING_END_H = 12
 SAMPLE_GAP_CAP_S = 300
 MORNING_START_H = 6
 NIGHT_START_H = 20
+UVI_TO_W_M2 = 0.025      # 1 UV index = 25 mW/m² erythemally weighted
 
 _their_summarize = None
 _repo = os.environ.get("SUNFLOWER_REPO")
@@ -77,7 +78,7 @@ def sun_weight(lux):
 def summarize_day(date, samples):
     """One day of (t, lux, uvi) -> the numbers the web flower shows."""
     hourly = [{"hour": h, "sun_minutes": 0.0, "lux_sum": 0.0, "n": 0} for h in range(24)]
-    sun_s = morning_s = 0.0
+    sun_s = morning_s = uv_j = 0.0
     max_lux, peak, max_uvi = 0.0, None, 0.0
     first = last = None
     for i, (t, lux, uvi) in enumerate(samples):
@@ -88,6 +89,7 @@ def summarize_day(date, samples):
         h["lux_sum"] += lux
         h["n"] += 1
         max_uvi = max(max_uvi, uvi)
+        uv_j += max(uvi, 0.0) * UVI_TO_W_M2 * step    # erythemal UV dose (J/m²), for vitamin D
         if lux > max_lux:
             max_lux, peak = lux, when.strftime("%H:%M")
         w = sun_weight(lux)                      # sun minutes, weighted by how strong the light was
@@ -107,6 +109,7 @@ def summarize_day(date, samples):
         "max_lux": max_lux,
         "peak_time": peak,
         "max_uvi": max_uvi,
+        "uv_dose_j_m2": uv_j,
         "first_sun": first,
         "last_sun": last,
         "hourly": hourly,

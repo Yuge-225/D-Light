@@ -263,6 +263,44 @@ body.dark .chip.gold{background:var(--gold);color:#3a2600}
 .toast.on{transform:translate(-50%,0)}
 .hint{display:flex;gap:16px;justify-content:center;margin-top:30px;font-size:12px;color:var(--ink-3)}
 body.dark .hint{color:#6f6c93}
+/* ---- health page ---- */
+.hgrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+.winter{display:flex;gap:16px;align-items:center;background:linear-gradient(90deg,#eef2fb,#f7f1ff);border:1px solid #dfe3f3;border-radius:22px;padding:16px 20px;margin-bottom:18px}
+.winter .sunarc{flex:none}
+.winter b{font:600 17px var(--serif)}
+.vd-today{display:grid;grid-template-columns:176px minmax(0,1fr);gap:22px;align-items:center}
+.vd-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 4px;font-size:13px;color:var(--ink-2)}
+.vd-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.vd-sugg{margin-top:12px;background:var(--cream);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:14px;color:var(--ink-2)}
+.risk{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+.risk .lvl{font:600 26px var(--serif);text-transform:capitalize}
+.risk .pill{padding:4px 10px;border-radius:999px;font-weight:700;font-size:12px;letter-spacing:.6px;text-transform:uppercase}
+.reasons{margin:0;padding-left:18px;color:var(--ink-2);font-size:14px}
+.reasons li{margin:4px 0}
+.vd-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;align-items:end;height:170px;position:relative;margin-top:8px}
+.vd-week .col{display:flex;flex-direction:column;justify-content:flex-end;height:140px;border-radius:10px;background:#f6f1e6;overflow:hidden}
+.vd-week .col i{display:block;transition:height .8s var(--ease)}
+.vd-week .lab{font-size:12px;color:var(--ink-3);text-align:center;margin-top:6px}
+.vd-week .tline{position:absolute;left:0;right:0;border-top:2px dashed #2e8a46;opacity:.7}
+.vd-week .tline span{position:absolute;right:0;top:-20px;font-size:11px;color:#2e8a46;font-weight:700}
+.foods{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.foods button{flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;text-align:left;border-radius:14px}
+.foods button b{font-size:14px}
+.foods button span{font-size:12px;color:var(--ink-3);font-weight:500}
+.foods button.supp{background:#eef7ef;border-color:#cfe6d3}
+.loglist{margin:12px 0 0;padding:0;list-style:none;font-size:14px}
+.loglist li{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0;color:var(--ink-2)}
+.prof{display:grid;gap:14px}
+.prof label{font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--ink-3);display:block;margin-bottom:6px}
+.skins{display:flex;gap:8px;flex-wrap:wrap}
+.skins button{width:42px;height:42px;padding:0;border-radius:50%;justify-content:center;border:3px solid transparent;font-size:12px;color:#fff;text-shadow:0 1px 2px #0006}
+.skins button.on{border-color:var(--ink);transform:scale(1.06)}
+.chipsel{display:flex;gap:8px;flex-wrap:wrap}
+.chipsel button{padding:6px 12px;border-radius:999px;font-size:13px}
+.chipsel button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.disclaim{font-size:13px;color:var(--ink-3);margin-top:18px}
+@media (max-width:1000px){.hgrid,.vd-today{grid-template-columns:1fr}}
+@media (max-width:640px){.winter{flex-direction:column;align-items:flex-start}.foods{grid-template-columns:1fr 1fr}}
 @media (max-width:1000px){.hero,.calwrap,.demo-main{grid-template-columns:1fr}.dev{grid-template-columns:1fr 1fr}.metrics{grid-template-columns:1fr 1fr}.timeline{grid-template-columns:repeat(3,1fr);row-gap:22px}.timeline .track{display:none}.status{display:none}.brand small{display:none}header{padding:10px 16px;gap:10px}}
 </style>
 </head>
@@ -298,6 +336,7 @@ body.dark .hint{color:#6f6c93}
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
   <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M3 11V9a4 4 0 0 1 4-4h13M7 22l-3-3 3-3M21 13v2a4 4 0 0 1-4 4H4"/></symbol>
   <symbol id="i-question" viewBox="0 0 24 24"><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5M12 17.5v.01"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/><path d="M8 11h2l1-2 2 4 1-2h2"/></symbol>
   <symbol id="i-eat" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
 </svg>
 
@@ -305,6 +344,7 @@ body.dark .hint{color:#6f6c93}
   <div class="brand"><svg width="30" height="30" viewBox="0 0 30 30"><g fill="#f5b014"><ellipse cx="15" cy="4.5" rx="3.2" ry="4.2"/><ellipse cx="15" cy="25.5" rx="3.2" ry="4.2"/><ellipse cx="4.5" cy="15" rx="4.2" ry="3.2"/><ellipse cx="25.5" cy="15" rx="4.2" ry="3.2"/><ellipse cx="7.6" cy="7.6" rx="3.2" ry="4.2" transform="rotate(-45 7.6 7.6)"/><ellipse cx="22.4" cy="22.4" rx="3.2" ry="4.2" transform="rotate(-45 22.4 22.4)"/><ellipse cx="22.4" cy="7.6" rx="3.2" ry="4.2" transform="rotate(45 22.4 7.6)"/><ellipse cx="7.6" cy="22.4" rx="3.2" ry="4.2" transform="rotate(45 7.6 22.4)"/></g><circle cx="15" cy="15" r="6.5" fill="#7a4314"/></svg>D-Light<small>daylight companion</small></div>
   <nav class="seg" id="seg"><span class="ind"></span>
     <a href="#sunlight" data-tab="sunlight"><svg class="i"><use href="#i-sun"/></svg>Sunlight</a>
+    <a href="#health" data-tab="health"><svg class="i"><use href="#i-heart"/></svg>Health</a>
     <a href="#demo" data-tab="demo"><svg class="i"><use href="#i-play"/></svg>Demo</a>
     <a href="#devices" data-tab="devices"><svg class="i"><use href="#i-cpu"/></svg>Devices</a>
   </nav>
@@ -373,7 +413,66 @@ body.dark .hint{color:#6f6c93}
       <div id="dayBody"></div>
     </div>
   </div>
-  <div class="hint"><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> switch pages</span><span><kbd>T</kbd> talk</span><span><kbd>←</kbd> <kbd>→</kbd> change day</span></div>
+  <div class="hint"><span><kbd>1</kbd>–<kbd>4</kbd> switch pages</span><span><kbd>T</kbd> talk</span><span><kbd>←</kbd> <kbd>→</kbd> change day</span></div>
+</section>
+
+<section class="page" id="p-health">
+  <div class="eyebrow">Vitamin D</div>
+  <h1>Your vitamin D</h1>
+  <p class="lead">Sun, food and supplements against your daily need, estimated for you: your skin, your age, how much skin the sun reaches. Log what you eat on jarvis or here.</p>
+  <div class="winter" id="hWinter"></div>
+  <div class="hgrid">
+    <div class="card">
+      <h2><svg class="i"><use href="#i-heart"/></svg>Today</h2>
+      <div class="vd-today">
+        <div style="position:relative;width:176px;height:176px"><svg id="hRing" width="176" height="176" viewBox="0 0 176 176"></svg>
+          <div class="ring-label"><div><b id="hPct">0%</b><span>of today's need</span></div></div></div>
+        <div>
+          <div><span class="num" id="hTot">0</span><span style="font:500 20px var(--serif);color:var(--ink-3)"> / <span id="hTgt">600</span> IU</span></div>
+          <div class="vd-legend" id="hLegend"></div>
+          <div class="vd-sugg" id="hSugg"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2><svg class="i"><use href="#i-hourglass"/></svg>Risk of falling short</h2>
+      <div class="risk"><span class="lvl" id="hRisk">–</span><span class="pill" id="hRiskPill"></span></div>
+      <ul class="reasons" id="hReasons"></ul>
+      <div class="sub" id="hAvg" style="margin-top:10px"></div>
+    </div>
+  </div>
+  <div class="hgrid" style="margin-top:18px">
+    <div class="card">
+      <h2><svg class="i"><use href="#i-calendar"/></svg>Last 7 days</h2>
+      <div class="vd-week" id="hWeek"></div>
+      <div class="vd-legend"><span><i style="background:#f5a90f"></i>sun</span><span><i style="background:#e2604f"></i>food</span><span><i style="background:#3f8f4a"></i>supplement</span><span><i style="background:none;border-top:2px dashed #2e8a46;border-radius:0;height:0;width:14px"></i>daily need</span></div>
+    </div>
+    <div class="card">
+      <h2><svg class="i"><use href="#i-eat"/></svg>Log food</h2>
+      <div class="foods" id="hFoods"></div>
+      <ul class="loglist" id="hLog"></ul>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="quiet" id="hUndo"><svg class="i"><use href="#i-left"/></svg>Undo last</button>
+        <button class="quiet" id="hDemo" title="Fill the last 7 days with example meals (marked demo)"><svg class="i"><use href="#i-play"/></svg>Demo week</button>
+        <button class="quiet" id="hClear" title="Remove the demo meals only"><svg class="i"><use href="#i-loop"/></svg>Clear demo</button>
+      </div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h2><svg class="i"><use href="#i-star"/></svg>Your profile <span id="hProfNote" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
+    <div class="prof">
+      <div><label>Your skin colour</label><div class="skins" id="hSkin"></div><div class="sub" id="hSkinTxt" style="margin-top:6px"></div></div>
+      <div><label>Skin the sun reaches outdoors</label><div class="chipsel" id="hExp"></div></div>
+      <div><label>Age</label><div class="chipsel" id="hAge"></div></div>
+      <div><label>Daily sunscreen</label><div class="chipsel" id="hScreen"></div></div>
+      <div><label>Diet</label><div class="chipsel" id="hDiet"></div></div>
+      <div><label>BMI 30 or more</label><div class="chipsel" id="hBmi"></div></div>
+      <div><label>A condition that limits absorption (Crohn's, celiac, gastric surgery)</label><div class="chipsel" id="hAbs"></div></div>
+      <div><label>Daily vitamin D supplement</label><div class="chipsel" id="hSupp"></div></div>
+      <div><button class="quiet" id="hReset"><svg class="i"><use href="#i-loop"/></svg>Start over (jarvis asks again)</button></div>
+    </div>
+  </div>
+  <p class="disclaim" id="hNote"></p>
 </section>
 
 <section class="page" id="p-demo">
@@ -457,7 +556,7 @@ function moveInd(){
 }
 function route(){
   page = (location.hash||"#sunlight").slice(1);
-  if(!["sunlight","demo","devices"].includes(page)) page="sunlight";
+  if(!["sunlight","health","demo","devices"].includes(page)) page="sunlight";
   document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on", p.id==="p-"+page));
   document.querySelectorAll(".seg a").forEach(a=>a.classList.toggle("on", a.dataset.tab===page));
   document.body.classList.toggle("dark", page==="demo");
@@ -598,7 +697,8 @@ function renderSunlight(){
   $("ring").setAttribute("stroke-dasharray", `${pct*465} 500`);
   $("ring").setAttribute("stroke", pct>=1 ? "url(#rgg)" : "url(#rg)");
   tween($("ringPct"), Math.round(100*sun/goal), v=>Math.round(v)+"%");
-  $("tLeft").textContent = sun>=goal ? "Goal met. Your flower is proud of you." : `${goal-sun} more sun minutes (full sun counts in full, weaker light in part)`;
+  const liveTxt = S.live_sun>=0.05 ? ` · +${S.live_sun.toFixed(1)} min soaking up live` : "";
+  $("tLeft").textContent = (sun>=goal ? "Goal met. Your flower is proud of you." : `${goal-sun} more sun minutes (full sun counts in full, weaker light in part)`) + liveTxt;
   if(goalDraft==null) $("gVal").textContent = goal+" min";
   $("gSave").style.display = goalDraft!=null && goalDraft!==goal ? "" : "none";
   const td = S.today_detail;
@@ -719,15 +819,14 @@ const STAGES = [
   {id:4, t:"Dock to feed", s:"the day flows over", ic:"dock", you:"Put the badge back on its dock.", fl:"Turns to the dock, heart-eyed, while the day flows over the cable (about 35 s). Then it eats: one bite per 15 minutes of sun.", watch:"The transfer here and on the badge's screen; the badge glows gold."},
   {id:5, t:"Summarize", s:"minutes vs. goal", ic:"chat", you:"Listen.", fl:"One spoken summary: minutes against the {goal}-minute goal, one suggestion, any sunlight debt.", watch:"The summary text, and today's calendar square filling in."},
   {id:6, t:"Feedback", s:"the body tells it", ic:"leaf", you:"Look at the flower.", fl:"Goal of {goal} min met: heart eyes, head up, leaves raised. Missed: it droops. Three dark days: it sulks.", watch:"The head and leaves on screen match the real flower."},
-  {id:"check", t:"30 minutes?", s:"jarvis's game rule", diamond:true, ic:"question", you:"Nothing to do: jarvis reads today's sun every 3 seconds.", fl:"Waits for jarvis.", watch:"Yes unlocks the game. No goes to the next day. (The game's bar is jarvis's own: 30 min.)"},
-  {id:"game", t:"Bonus game", s:"rhythm on jarvis", ic:"joy", you:"Push the joystick on the beat.", fl:"Dances along, nodding and swaying on every beat. S, A or B: a joy dance.", watch:"The jarvis screen and the flower moving together."},
+  {id:"vitd", t:"Vitamin D check-in", s:"health station on jarvis", ic:"heart", you:"On jarvis, press the stick and pick what you ate, or the vitamin D pill. The first time, four questions set up your profile: skin type, skin the sun reaches, age, supplement.", fl:"Reacts to each food (\"Salmon! That's almost a whole day of vitamin D\"), heart eyes once today's need is covered. Its evening summary includes your vitamin D numbers.", watch:"The Health page: sun, food and supplement against your daily need, the 7-day average and the risk of falling short."},
   {id:"next", t:"Next day", s:"loop again", ic:"loop", you:"Dock it overnight. Tomorrow starts at step 1.", fl:"Rests.", watch:"Reset day starts the loop again."},
 ];
 const G = t => String(t).replaceAll("{goal}", (S && S.today_goal) || 30);
 const sendingNow = () => { const x = F && F.ok && F.sending; return x && sNow() < x.at + x.seconds + 4 ? x : null; };
 let manual = null, runAbort = null, skew = 0;
 const sNow = () => Date.now()/1000 + skew;        // the Pi's clock, so event times compare fairly
-const DWELL = {1:3, 2:6, 3:4, 4:5, 5:6, 6:6, check:4, game:5, next:3};   // seconds a step stays lit at least
+const DWELL = {1:3, 2:6, 3:4, 4:5, 5:6, 6:6, vitd:8, next:3};   // seconds a step stays lit at least
 const vis = {idx:0, since:0, chain:null};
 // The day as a chain of events, read in time order since the last New day:
 // morning starts a loop; a feed counts only after a morning; a summary only after a morning;
@@ -743,6 +842,7 @@ function chainNow(){
     else if(e.type==="feed" && c.m && !c.sum) c.feed = e;
     else if(e.type==="summary" && c.m && !c.sum) c.sum = e;   // a re-dock repeats the summary: keep the first
     else if(e.type==="joy" && c.sum) c.joy = e;
+    else if(e.type==="vitd" && c.sum) c.vd = e;
   }
   return c;
 }
@@ -752,8 +852,8 @@ function targetIdx(c){
   if(!c.sum && !c.feed) return sendingNow() && sendingNow().at > c.m.at ? id(4) : now - c.m.at < 30 ? id(2) : id(3);
   if(!c.sum) return id(4);
   const el = now - c.sum.at;
-  if(el < 20) return id(5); if(el < 35) return id(6); if(el < 42) return id("check");
-  if((S && S.today_sun) >= 30 && (c.joy ? now - c.joy.at < 12 : el < 150)) return id("game");
+  if(el < 20) return id(5); if(el < 35) return id(6);
+  if(c.vd ? now - c.vd.at < 30 : el < 150) return id("vitd");     // log a food on jarvis now
   return id("next");
 }
 function stepStage(){
@@ -764,12 +864,11 @@ function stepStage(){
     vis.idx = vis.chain === null ? t : Math.min(t, c.m ? 1 : 0);
     vis.chain = c.key; vis.since = now; manual = null; lastStageKey = null;
   }
-  const sig = `${c.feed&&c.feed.id}-${c.sum&&c.sum.id}-${c.joy&&c.joy.id}`;
+  const sig = `${c.feed&&c.feed.id}-${c.sum&&c.sum.id}-${c.joy&&c.joy.id}-${c.vd&&c.vd.id}`;
   if(manual && manual !== true && manual.sig !== sig) manual = null;   // the flower moved on: back to auto
   if(manual){ if(manual===true) manual = {sig}; return; }
   if(t > vis.idx && now - vis.since >= (DWELL[STAGES[vis.idx].id] || 3)){
     let n = vis.idx + 1;
-    if(STAGES[n].id==="game" && STAGES[t].id==="next") n++;      // no game today: skip it
     vis.idx = n; vis.since = now;
   }
 }
@@ -845,8 +944,10 @@ function stageBody(s, ci, sunOk){
   if(S){
     live = `<div class="livebox"><div><div class="num">${S.today_sun}</div><span class="sub">of ${S.today_goal} min goal today</span></div>`;
     if(s.id===3){ const lp = livePts[livePts.length-1]; live += `<div><div class="num">${lp && Date.now()/1000-lp.t<5 ? Math.round(lp.lux).toLocaleString() : "–"}</div><span class="sub">lux now, badge on the cable</span></div>`; }
-    if(s.id==="check"||s.id==="game") live += `<div><div class="num" style="color:${sunOk?"#7fd18c":"#ff8b7a"}">${sunOk?"Yes":"No"}</div><span class="sub">today's sun at least 30 min (jarvis)</span></div>`;
-    if(s.id==="game"&&D) live += `<div><div class="num">${D.jarvis.ago_s!=null&&D.jarvis.ago_s<10?"Online":"Offline"}</div><span class="sub">jarvis</span></div>`;
+    if(s.id==="vitd" && S && S.health){ const h = S.health;
+      live += `<div><div class="num">${h.today.total_iu}</div><span class="sub">of ${h.today.target_iu} IU vitamin D today</span></div>`;
+      live += `<div><div class="num" style="color:${h.risk==="low"?"#7fd18c":h.risk==="high"?"#ff8b7a":"#ffd261"};text-transform:capitalize">${h.risk}</div><span class="sub">risk of falling short</span></div>`;
+      if(D) live += `<div><div class="num">${D.jarvis.ago_s!=null&&D.jarvis.ago_s<10?"Online":"Offline"}</div><span class="sub">jarvis</span></div>`; }
     live += `</div>`;
     if(s.id===4 && x) live += xferPanel(x);
     if(s.id===2){
@@ -866,7 +967,7 @@ function renderDemo(){
   $("autoBtn").style.display = manual ? "" : "none";
   renderFlow(ci, sunOk);
   const s = STAGES[ci], x = sendingNow();
-  const key = s.id + "|" + (S?[S.today_sun,S.today_goal,(S.morning||{}).at,(S.summary||{}).at].join():"") + "|" + (x?x.id:"") + "|" + (s.id===3 ? Math.round((livePts[livePts.length-1]||{}).lux||0) : "") + "|" + (s.id==="game"&&D ? D.jarvis.ago_s<10 : "");
+  const key = s.id + "|" + (S?[S.today_sun,S.today_goal,(S.morning||{}).at,(S.summary||{}).at].join():"") + "|" + (x?x.id:"") + "|" + (s.id===3 ? Math.round((livePts[livePts.length-1]||{}).lux||0) : "") + "|" + (s.id==="vitd"&&S&&S.health ? S.health.today.total_iu+S.health.risk+(D&&D.jarvis.ago_s<10) : "");
   if(key === lastStageKey || cardBusy) { tickXfer(); return; }
   const card = $("stageCard"), changed = shownId !== null && shownId !== s.id;
   lastStageKey = key; shownId = s.id;
@@ -918,7 +1019,7 @@ $("runAll").onclick = async ()=>{
     if(ab.stop) return; t0 = Date.now()/1000;
     say("Steps 4 to 6 · Docking a sunny day: eating, the summary, the feedback…"); await post("api/demo/flower",{cmd:"sunny"});
     await waitFor("summary", t0, 150, ab);
-    say("Summary done. jarvis checks today's sun and unlocks the game."); await sleep(45000);
+    say("Summary done. Now log a food on jarvis (or the Health page): the flower reacts."); await sleep(45000);
   } finally { $("runbar").classList.remove("on"); $("runAll").disabled = false; runAbort=null; }
 };
 $("runStop").onclick = ()=>{ if(runAbort) runAbort.stop = true; };
@@ -948,7 +1049,7 @@ function renderDevices(){
           ["last feed", b.last_feed ? `${hhmm(b.last_feed.at)} · ${b.last_feed.sun_minutes} min` : "–"],
           ...Object.entries(info).filter(([k])=>!/battery/.test(k)).slice(0,4).map(([k,v])=>[esc(k.replace(/_/g," ")), esc(typeof v==="number"&&v>1e9 ? hhmm(v) : v)])])),
     card("jarvis Pi", "joy", jState, j.ago_s==null ? "Hasn't checked in since the web page started." : `Checked in ${ago(j.ago_s)}.`,
-      kv([["checks", "every 3 s"], ["last joy", j.last_joy ? hhmm(j.last_joy) : "–"], ["game rule", "sun ≥ 30 min"]])),
+      kv([["checks", "every 4 s"], ["role", "vitamin D health station"], ["controls", "joystick + screen"]])),
     card("Internet", "globe", nState, n.weather ? "The weather service answers." : "The weather service doesn't answer.",
       kv([["AI key", n.ai_key ? "set" : "missing"], ["provider", esc(n.provider||"–")], ["weather", n.weather ? "ok" : n.weather===false ? "down" : "–"], ["last AI reply", n.last_ai ? hhmm(n.last_ai) : "–"]])),
   ].join("");
@@ -1002,12 +1103,80 @@ function renderChats(scroll){
   if(scroll || atBottom) el.scrollTop = el.scrollHeight;
 }
 
+// ---------------------------------------------------------------- health: vitamin D
+let H = null;
+const SKIN_COL = {1:"#f6dcc8",2:"#ecc3a0",3:"#d39e72",4:"#a8724a",5:"#6e4527",6:"#3c2414"};
+const RISK_COL = {low:["#e7f5ea","#2e8a46"], moderate:["#fff2cc","#b07206"], high:["#fde8e4","#c8483a"]};
+async function pollHealth(){ const h = await api("api/health"); if(h){ H=h; if(page==="health") renderHealth(); } }
+async function postJson(p, body){ try{ const r = await fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); return await r.json(); }catch(e){ return null; } }
+async function healthPost(p, body){ const r = await postJson(p, body); if(r && r.health){ H=r.health; renderHealth(); } }
+function sunArc(elev){
+  const k = Math.max(0, Math.min(1, elev/90)), x = 60, y = 52 - 44*k;
+  return `<svg class="sunarc" width="120" height="60" viewBox="0 0 120 60"><path d="M6 54h108" stroke="#c9cce0" stroke-width="2"/>
+    <path d="M14 54A46 46 0 0 1 106 54" fill="none" stroke="#dfe3f3" stroke-width="2" stroke-dasharray="3 4"/>
+    <path d="M60 54L${60+Math.cos(Math.PI/4)*44} ${54-Math.sin(Math.PI/4)*44}" stroke="#3f8f4a" stroke-width="1.5" stroke-dasharray="3 3" opacity=".7"/>
+    <circle cx="${x}" cy="${y}" r="8" fill="#f5b014"/><text x="${x+12}" y="${y+4}" font-size="11" fill="#4b4866">${Math.round(elev)}°</text></svg>`;
+}
+function renderHealth(){
+  if(!H){ pollHealth(); return; }
+  const t = H.today, tgt = H.target_iu;
+  $("hWinter").innerHTML = sunArc(H.noon_elevation) + (H.vitd_winter
+    ? `<div><b>Vitamin D winter: the noon sun is only ${Math.round(H.noon_elevation)}° high.</b><div class="sub" style="font-size:14px;color:var(--ink-2)">Below about 45°, almost no UVB reaches the skin, so sunlight makes little or no vitamin D. Daylight still matters for mood and sleep; vitamin D has to come from food or a supplement.</div></div>`
+    : `<div><b>The noon sun is ${Math.round(H.noon_elevation)}° high: your skin can make vitamin D.</b><div class="sub" style="font-size:14px;color:var(--ink-2)">A short time outside around midday, with skin uncovered, counts. Mind the UV: no sunburn.</div></div>`);
+  // ring: three arcs stacked
+  const C = 2*Math.PI*74, parts = [["#f5a90f",t.sun_iu],["#e2604f",t.food_iu],["#3f8f4a",t.supplement_iu]];
+  let off = 0, arcs = `<circle cx="88" cy="88" r="74" fill="none" stroke="#f3ecdc" stroke-width="16"/>`;
+  for(const [col,v] of parts){ const len = Math.min(C-off, C*v/tgt); if(len>0){ arcs += `<circle cx="88" cy="88" r="74" fill="none" stroke="${col}" stroke-width="16" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 88 88)"/>`; off += len; } }
+  $("hRing").innerHTML = arcs;
+  $("hPct").textContent = Math.round(100*t.total_iu/tgt)+"%";
+  $("hTot").textContent = t.total_iu.toLocaleString(); $("hTgt").textContent = tgt;
+  const summer = H.vitd_winter && t.sun_iu_if_summer > 0 ? ` (in summer this UV would give ~${t.sun_iu_if_summer} IU)` : "";
+  $("hLegend").innerHTML = `<span><i style="background:#f5a90f"></i>sun ${t.sun_iu} IU${summer}</span><span><i style="background:#e2604f"></i>food ${t.food_iu} IU</span><span><i style="background:#3f8f4a"></i>supplement ${t.supplement_iu} IU</span>`;
+  $("hSugg").textContent = H.suggestion;
+  const [bg, fg] = RISK_COL[H.risk.level];
+  $("hRisk").textContent = H.risk.level; $("hRisk").style.color = fg;
+  $("hRiskPill").textContent = "estimate"; $("hRiskPill").style.cssText = `background:${bg};color:${fg}`;
+  $("hReasons").innerHTML = H.risk.reasons.map(r=>`<li>${esc(r)}</li>`).join("") || "<li>Nothing stands out this week.</li>";
+  $("hAvg").textContent = `7-day average ${H.week_avg_iu} IU a day of ${tgt} IU`+(H.week_gap_iu?` · about ${H.week_gap_iu} IU a day short`:" · covered")+` · supplement on ${H.supplement_days} of 7 days`;
+  // week bars
+  const top = Math.max(tgt*1.4, ...H.week.map(w=>w.total_iu)), px = v=>140*v/top;
+  $("hWeek").innerHTML = H.week.map(w=>{ const d = new Date(w.date+"T12:00:00");
+      return `<div><div class="col" title="${w.total_iu} IU"><i style="height:${px(w.supplement_iu)}px;background:#3f8f4a"></i><i style="height:${px(w.food_iu)}px;background:#e2604f"></i><i style="height:${px(w.sun_iu)}px;background:#f5a90f"></i></div><div class="lab">${d.toLocaleDateString(undefined,{weekday:"short"})}</div></div>`; }).join("")
+    + `<div class="tline" style="bottom:${24+px(tgt)}px"><span>${tgt} IU</span></div>`;
+  // foods
+  const supp = H.profile.supplement_iu || 1000;
+  $("hFoods").innerHTML = `<button class="supp" data-food="supplement"><b>Supplement</b><span>${supp} IU · took it today</span></button>` +
+    H.foods.map(f=>`<button data-food="${f.key}"><b>${esc(f.name)}</b><span>${esc(f.serving)} · ${f.iu} IU</span></button>`).join("");
+  $("hFoods").querySelectorAll("button").forEach(b=>b.onclick=()=>healthPost("api/health/food",{food:b.dataset.food, source:"web"}));
+  $("hLog").innerHTML = t.entries.length ? t.entries.slice().reverse().map(e=>`<li><span>${esc(e.name)} <span class="sub">${hhmm(e.at)}${e.source==="jarvis"?" · jarvis":e.source==="demo"?" · demo":""}</span></span><b>${e.iu} IU</b></li>`).join("") : `<li><span class="sub">Nothing logged today yet.</span></li>`;
+  $("hUndo").disabled = !t.entries.length; $("hUndo").onclick = ()=>healthPost("api/health/food",{undo:true});
+  $("hDemo").onclick = ()=>healthPost("api/demo/vitd",{action:"fill"});
+  $("hClear").onclick = ()=>healthPost("api/demo/vitd",{action:"clear"});
+  // profile
+  const p = H.profile;
+  $("hProfNote").textContent = p.set ? "" : "· not set yet: defaults shown (set it on jarvis or here)";
+  $("hSkin").innerHTML = [1,2,3,4,5,6].map(k=>`<button class="${p.skin===k?"on":""}" style="background:${SKIN_COL[k]}" data-v="${k}" title="${esc(H.skin_types[k])}">${["I","II","III","IV","V","VI"][k-1]}</button>`).join("");
+  $("hSkinTxt").textContent = ["Very fair","Fair","Light brown","Medium brown","Dark brown","Very dark"][p.skin-1]+". Darker skin needs more sun for the same vitamin D.";
+  $("hExp").innerHTML = Object.entries(H.exposure).map(([k,v])=>`<button class="${p.exposure===k?"on":""}" data-v="${k}">${esc(v)}</button>`).join("");
+  $("hAge").innerHTML = [["under18","Under 18 · 600 IU"],["under70","18 to 70 · 600 IU"],["70plus","Over 70 · 800 IU"]].map(([k,v])=>`<button class="${p.age===k?"on":""}" data-v="${k}">${v}</button>`).join("");
+  const yn = (id, key)=>{ $(id).innerHTML = [[false,"No"],[true,"Yes"]].map(([v,l])=>`<button class="${p[key]===v?"on":""}" data-v="${v}">${l}</button>`).join("");
+    $(id).querySelectorAll("button").forEach(b=>b.onclick=()=>healthPost("api/health/profile",{[key]: b.dataset.v==="true"})); };
+  yn("hScreen","sunscreen"); yn("hBmi","bmi30"); yn("hAbs","absorption");
+  $("hDiet").innerHTML = Object.entries(H.diets||{}).map(([k,v])=>`<button class="${p.diet===k?"on":""}" data-v="${k}">${esc(v)}</button>`).join("");
+  $("hDiet").querySelectorAll("button").forEach(b=>b.onclick=()=>healthPost("api/health/profile",{diet:b.dataset.v}));
+  $("hReset").onclick = ()=>{ if(confirm("Clear the profile? jarvis will ask the questions again.")) healthPost("api/health/profile",{reset:true}); };
+  $("hSupp").innerHTML = [0,400,1000,2000].map(v=>`<button class="${p.supplement_iu===v?"on":""}" data-v="${v}">${v?v+" IU":"None"}</button>`).join("");
+  const bind = (id, key, num)=>$(id).querySelectorAll("button").forEach(b=>b.onclick=()=>healthPost("api/health/profile",{[key]: num? +b.dataset.v : b.dataset.v}));
+  bind("hSkin","skin",true); bind("hExp","exposure"); bind("hAge","age"); bind("hSupp","supplement_iu",true);
+  $("hNote").textContent = H.note + " Food values: NIH Office of Dietary Supplements. Daily need: 600 IU (ages 1–70), 800 IU over 70.";
+}
+
 // ---------------------------------------------------------------- keyboard
 addEventListener("keydown", e=>{
   if(e.target.closest("input,textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if(k==="escape") closeDrawer();
-  else if(k==="1") location.hash="#sunlight"; else if(k==="2") location.hash="#demo"; else if(k==="3") location.hash="#devices";
+  else if(k==="1") location.hash="#sunlight"; else if(k==="2") location.hash="#health"; else if(k==="3") location.hash="#demo"; else if(k==="4") location.hash="#devices";
   else if(k==="t") ($("drawer").classList.contains("open") ? closeDrawer : openDrawer)();
   else if(page==="demo" && k==="n") nextStage();
   else if(page==="demo" && k==="a"){ manual=null; vis.chain=null; lastStageKey=null; renderDemo(); }
@@ -1027,12 +1196,14 @@ async function pollChats(){
 }
 function renderAll(){
   if(page==="sunlight") renderSunlight();
+  if(page==="health") renderHealth();
   if(page==="demo") renderDemo();
   if(page==="devices") renderDevices();
   document.querySelectorAll(".twin").forEach(c=>{ if(c.offsetParent) renderTwin(c); });
 }
 route();
 pollState(); pollFlower(); pollDevices(); pollChats();
+setInterval(()=>{ if(page==="health") pollHealth(); }, 3000);
 setInterval(pollState, 2500); setInterval(pollFlower, 800); setInterval(pollDevices, 4000); setInterval(pollChats, 3000); setInterval(pollLive, 1000);
 setInterval(()=>{ curStage(); if(page==="demo") renderDemo(); renderDemoPill(); }, 1000);
 setInterval(()=>{ if(page==="demo") tickXfer(); }, 250);
